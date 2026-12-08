@@ -1,7 +1,15 @@
-"""Bounded immutable source records; ledger capture prevents backdated expectations."""
+# SPDX-License-Identifier: MIT
+"""Bounded immutable source records with point-in-time availability enforcement.
+
+Ledger capture timestamps prevent backdated expectations, enforce strict
+publication/capture/availability ordering, validate SHA-256 payload digests,
+and enforce ``revision_of`` identity chains.
+"""
+from __future__ import annotations
 
 from datetime import date, datetime, timezone
 from math import isfinite
+from pathlib import Path
 from urllib.parse import urlsplit
 import json
 import re
@@ -53,19 +61,37 @@ EXTRAS = {
         "alternative_explanations",
     },
 }
+__all__ = [
+    "VERSION",
+    "HORIZONS",
+    "KINDS",
+    "EXPECTATION_KINDS",
+    "COMMON",
+    "EXTRAS",
+    "stamp",
+    "text",
+    "key",
+    "finite",
+    "validate",
+    "record",
+    "visible_records",
+]
 
 
-def stamp(value):
+def stamp(value: str) -> datetime:
+    """Parse an ISO-8601 timestamp string and normalize it to timezone-aware UTC."""
     return calendar.aware(datetime.fromisoformat(value)).astimezone(timezone.utc)
 
 
-def text(value, field, limit=2000):
+def text(value: object, field: str, limit: int = 2000) -> str:
+    """Validate and strip non-empty string input within ``limit`` characters."""
     if not isinstance(value, str) or not value.strip() or len(value) > limit:
         raise ValueError(f"{field} must be nonempty text, at most {limit} characters")
     return value.strip()
 
 
-def key(value):
+def key(value: object) -> str:
+    """Validate an identifier matching ``[A-Za-z0-9][A-Za-z0-9_-]{2,79}``."""
     if not isinstance(value, str) or not re.fullmatch(
         r"[A-Za-z0-9][A-Za-z0-9_-]{2,79}", value
     ):
@@ -73,7 +99,8 @@ def key(value):
     return value
 
 
-def finite(value):
+def finite(value: object) -> int | float | None:
+    """Validate that a numeric evidence value is ``None`` or a finite non-boolean number."""
     if value is not None and (
         isinstance(value, bool)
         or not isinstance(value, (int, float))
@@ -83,7 +110,16 @@ def finite(value):
     return value
 
 
-def validate(value, clock):
+def validate(value: dict, clock: datetime) -> dict:
+    """Validate an economic evidence payload and compute its SHA-256 ``content_hash``.
+
+    Enforces schema completeness, HTTPS ``source_url`` without credentials,
+    temporal ordering (``source_captured_at <= clock``, ``published_at <= clock``,
+    ``published_at <= available_at``, ``available_at <= expires_at``), non-future
+    observation dates for realized facts, ``expectation_cutoff_at`` ordering for
+    priors, and explicit ``revision_of`` linkage for revised records. Marks
+    ``source_verification`` as un-fetched reference metadata.
+    """
     calendar.aware(clock)
     if not isinstance(value, dict) or value.get("kind") not in KINDS:
         raise ValueError("unsupported economic evidence kind")
@@ -183,7 +219,13 @@ def validate(value, clock):
     return output
 
 
-def record(root, inputs, clock):
+def record(root: Path, inputs: dict, clock: datetime) -> dict:
+    """Validate and append an immutable ``economic_evidence`` ledger event.
+
+    Enforces the 24KB payload limit and verifies that ``revision_of`` points to
+    an existing known ``economic_evidence`` record matching
+    ``(kind, asset, event_id, metric, unit)``. Always sets ``execution_allowed=False``.
+    """
     from research_engine.workspace import append_event, events, identifier
 
     raw = inputs.get("evidence", "")
@@ -219,7 +261,14 @@ def record(root, inputs, clock):
     )
 
 
-def visible_records(root, clock):
+def visible_records(root: Path, clock: datetime) -> list[dict]:
+    """Return point-in-time visible economic evidence records as of ``clock``.
+
+    Re-validates raw contracts and SHA-256 ``content_hash`` to detect archive
+    tampering, enforces ``available_at = max(available_at, source_captured_at,
+    recorded_at) <= clock``, marks expired records as ``status="expired"``, and
+    explicitly sets ``point_in_time_backtest_allowed=False``.
+    """
     from research_engine.workspace import events
 
     output = []

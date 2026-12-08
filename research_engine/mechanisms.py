@@ -1,6 +1,24 @@
-"""V6 mechanism cards with workspace definitions instead of private asset models."""
+# SPDX-License-Identifier: MIT
+"""Horizon-scoped economic mechanism cards backed by workspace definitions and visible evidence."""
+from __future__ import annotations
+
+from datetime import datetime
+from pathlib import Path
+
 from research_engine.market_data import digest
-def mechanism_cards(facts, definitions):
+
+__all__ = ["mechanism_cards", "export"]
+
+
+def mechanism_cards(facts: list[dict], definitions: dict) -> list[dict]:
+    """Build horizon-scoped mechanism cards without source-count confidence voting.
+
+    Deduplicates available facts by semantic content digest (metric, value,
+    unit, observation_period, evidence_role) so repeated citations do not inflate
+    confidence, separates ``supporting_evidence`` / ``counter_evidence`` /
+    ``context_evidence``, and fixes ``causal_status="hypothesis_not_identified"``
+    and ``forecast=None``.
+    """
     cards = []
     for name, (
         hypothesis,
@@ -74,7 +92,13 @@ def mechanism_cards(facts, definitions):
     return cards
 
 
-def export(root, clock):
+def export(root: Path, clock: datetime) -> dict:
+    """Export ``exports/mechanisms.json`` per asset with prior comparisons, conflicts, and feedback.
+
+    Combines configured ``mechanisms`` hypotheses, visible point-in-time
+    evidence records, ``expectations.compare``, ``conflicts.diagnose``, and
+    current ``review_feedback`` with ``execution_allowed=False``.
+    """
     from research_engine.workspace import read_json, write_json
     from research_engine.evidence import visible_records
     from research_engine.expectations import compare

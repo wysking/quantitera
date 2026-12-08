@@ -1,20 +1,40 @@
-"""V6 price identity/window checks; no account, model or data provider adapters."""
+# SPDX-License-Identifier: MIT
+"""Point-in-time market history validation and identity checks without built-in feeds."""
+from __future__ import annotations
+
 from datetime import date, datetime, timedelta
 import hashlib
 import json
 from math import isfinite
+from pathlib import Path
 from research_engine import calendar
 from research_engine.identity import data_identity, require_identity
+
 INSTRUMENT_SUSPENSIONS = {}
-def price_session(spec, day):
+__all__ = [
+    "INSTRUMENT_SUSPENSIONS",
+    "price_session",
+    "price_sessions",
+    "latest_price_session",
+    "digest",
+    "positive",
+    "history_view",
+    "load_bundle",
+]
+
+
+def price_session(spec: dict, day: date) -> bool:
+    """Return ``True`` if ``day`` is an open trading session not suspended for ``spec['symbol']``."""
     return calendar.is_session(spec["venue"], day) and day.isoformat() not in INSTRUMENT_SUSPENSIONS.get(spec["symbol"], {})
 
 
-def price_sessions(spec, start, end):
+def price_sessions(spec: dict, start: date, end: date) -> list[date]:
+    """List non-suspended exchange sessions for ``spec`` between ``start`` and ``end`` inclusive."""
     return [day for day in calendar.sessions(spec["venue"], start, end) if price_session(spec, day)]
 
 
-def latest_price_session(spec, clock):
+def latest_price_session(spec: dict, clock: datetime) -> date:
+    """Return the latest completed, available trading session for ``spec`` at ``clock``."""
     day = calendar.latest_completed(spec["venue"], clock)
     for _ in range(25):
         if price_session(spec, day) and calendar.available_at(spec["venue"], day) <= clock:
@@ -23,11 +43,13 @@ def latest_price_session(spec, clock):
     raise ValueError("no completed registered instrument session")
 
 
-def digest(value):
+def digest(value: object) -> str:
+    """Compute a canonical UTF-8 SHA-256 hex digest with sorted keys and ``allow_nan=False``."""
     return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False, allow_nan=False).encode()).hexdigest()
 
 
-def positive(value):
+def positive(value: object) -> float:
+    """Validate that a price value is a strictly positive, finite non-boolean number."""
     if isinstance(value, bool) or not isinstance(value, (float, int)) or not isfinite(value) or value <= 0:
         raise ValueError("invalid non-positive/non-finite price")
     return float(value)
@@ -43,8 +65,15 @@ def _bar(day, values, adjusted, spec):
             "available_at": calendar.available_at(spec["venue"], day).isoformat()}
 
 
-def history_view(history, clock, min_observations=61):
-    """Recheck persisted histories every time; only known-at-clock bars participate."""
+def history_view(history: dict | None, clock: datetime, min_observations: int = 61) -> dict:
+    """Re-validate persisted OHLC bars and return only sessions available at ``clock``.
+
+    Verifies instrument identity, strictly ascending dates, open session membership,
+    consistent OHLC bounds, and ``available_at >= close_at`` before filtering out
+    bars with ``available_at > clock`` to prevent lookahead leakage. Reports
+    ``status`` (``missing``, ``stale``, ``insufficient``, ``partial``, ``ok``,
+    ``malformed``, or ``unsupported_calendar``) along with ``gap_dates``.
+    """
     calendar.aware(clock)
     if not history:
         return {"status": "missing", "bars": [], "reason": "history missing", "gap_dates": []}
@@ -91,7 +120,12 @@ def history_view(history, clock, min_observations=61):
                 "bars": [], "reason": str(exc), "gap_dates": []}
 
 
-def load_bundle(root, clock):
+def load_bundle(root: Path, clock: datetime) -> dict:
+    """Load local ``inputs/market.json`` merged over optional provider ``market_data``.
+
+    Preserves separate ``input_path`` provenance per series and rejects bundles
+    whose ``generated_at`` timestamp exceeds ``clock``.
+    """
     from research_engine.workspace import read_json
     from research_engine.integration import call
     bundle = read_json(root / "inputs/market.json", {"histories": {}})

@@ -1,6 +1,10 @@
-"""Two factual scorecards, with an explicit allowlist for optional sharing."""
+# SPDX-License-Identifier: MIT
+"""Two factual scorecards (research vs live portfolio) with opt-in allowlisted sharing."""
+from __future__ import annotations
+
 from collections import Counter, defaultdict
 from datetime import datetime
+from pathlib import Path
 from statistics import mean, median
 
 from research_engine.live_performance import live_portfolio_performance
@@ -8,6 +12,8 @@ from research_engine.review_cycle import latest_reviews
 from research_engine.reviews import is_review_due
 from research_engine.workspace import context, read_json, write_json
 from research_engine.market_data import digest
+
+__all__ = ["REASONS", "research_performance", "export", "shareable", "render"]
 
 
 def _period(rows, field):
@@ -39,7 +45,14 @@ def _summary(decisions, reviews, clock):
         "without_review_deadline": sum(not d.get("review_at") for d in decisions)}
 
 
-def research_performance(decisions, reviews, extra, clock):
+def research_performance(decisions: list[dict], reviews: list[dict], extra: dict, clock: datetime) -> dict:
+    """Aggregate research judgement, review, forward-observation, mechanism, and factor progress.
+
+    Separates explicitly classified ``record_kind='research'`` records from policy,
+    workflow, and unclassified records, deduplicates legacy archives and window
+    views via ``representation_aliases``, tracks ``forward_observations`` without
+    claiming forecast hit rates, and fixes ``method_improvement['status']='not_established'``.
+    """
     human, aliases, identities = [], {}, {}
     for decision in decisions:
         if decision.get("source_kind") == "v6_forward_observation":
@@ -146,7 +159,12 @@ def research_performance(decisions, reviews, extra, clock):
     return result
 
 
-def export(root, clock):
+def export(root: Path, clock: datetime) -> dict:
+    """Rebuild knowledge, mechanisms, workspace, and both performance scorecards to ``exports/``.
+
+    Writes ``research_performance.{json,md}``, ``live_portfolio_performance.{json,md}``,
+    and opt-in ``exports/shareable/`` summaries without publishing externally.
+    """
     from research_engine.integration import optional, export as export_workspace
     from research_engine.mechanisms import export as export_mechanisms
     views = context(root, clock)
@@ -186,7 +204,12 @@ def export(root, clock):
             "shareable": "exports/shareable/", "publication": "not_published"}
 
 
-def shareable(name, report, settings):
+def shareable(name: str, report: dict, settings: dict) -> dict:
+    """Produce an allowlisted, redacted summary when sharing is explicitly enabled in config.
+
+    When ``selected_for_sharing`` is ``False``, omits account period dates,
+    counts, metrics, holdings, balances, trade amounts, and source paths.
+    """
     selected = settings.get("research" if name == "research_performance" else "live") is True
     result = {"schema_version": 1, "report": name, "audience": "optional_shareable_summary", "selected_for_sharing": selected,
         "publication": "not_published", "generated_at": report["generated_at"],
@@ -247,7 +270,8 @@ def _write_text(path, text):
     path.write_text(text, encoding="utf-8", newline="\n")
 
 
-def render(name, report):
+def render(name: str, report: dict) -> str:
+    """Render a research or live portfolio performance dictionary into Markdown."""
     research = name == "research_performance"
     title = "研究成绩" if research else "真实投资成绩"
     if report.get("audience") and not report["selected_for_sharing"]:

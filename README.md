@@ -1,19 +1,22 @@
 <div align="center">
 
 <p>
-  <b>🇨🇳 简体中文</b> ·
   <a href="README.en.md"><b>🇺🇸 English</b></a> ·
+  <b>🇨🇳 简体中文</b> ·
+  <a href="docs/agent-reference.md"><b>🧠 Agent Reference</b></a> ·
   <a href="docs/overview.md"><b>📖 完整技术指南</b></a> ·
   <a href="docs/ai-integration.md"><b>🤖 双轨 AI 桥接</b></a> ·
-  <a href="https://colab.research.google.com/github/wysking/quantitera/blob/main/demo.ipynb"><b>🚀 Colab 在线体验</b></a>
+  <a href="https://colab.research.google.com/github/wysking/quantitera/blob/main/demo.ipynb"><b>🚀 Colab 在线体验</b></a> ·
+  <a href="https://hub.xerj.org/corpus/wysking--quantitera"><b>🔎 XERJ Corpus Hub</b></a>
 </p>
 
-<img src="docs/assets/hero-banner.svg" alt="QuantItera — AI agent that validates its own predictions" width="100%" />
+<img src="docs/assets/hero-banner.svg" alt="QuantItera — Autonomous Iterative Quantitative Research Engine" width="100%" />
 
-<h3>AI agent that validates its own predictions · 开放式自主迭代量化研究引擎</h3>
+<h3>Evidence-First Quantitative Research Engine · 开放式自主迭代量化研究引擎</h3>
 <p><b>Discover. Reason. Validate. Evolve.</b></p>
 
 <p>
+  <a href="https://hub.xerj.org/corpus/wysking--quantitera"><img src="https://img.shields.io/badge/XERJ_Corpus_Hub-wysking--quantitera-0F172A?style=for-the-badge" alt="XERJ Corpus Hub" /></a>
   <a href="https://colab.research.google.com/github/wysking/quantitera/blob/main/demo.ipynb"><img src="https://img.shields.io/badge/Open_in_Colab-F9AB00?style=for-the-badge&logo=googlecolab&logoColor=white" alt="Open In Colab" /></a>
   <a href="docs/ai-integration.md"><img src="https://img.shields.io/badge/AI_Workflow-ChatGPT_%26_Gemini_Bridge-6366F1?style=for-the-badge&logo=googlegemini&logoColor=white" alt="ChatGPT & Gemini Bridge" /></a>
   <a href="pyproject.toml"><img src="https://img.shields.io/badge/Python-3.12%2B-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.12+" /></a>
@@ -23,69 +26,124 @@
 </p>
 
 <blockquote>
-  <b>💡 痛点：99% 的 AI 投研助手和回测脚本只管生成观点，从不记账，更不会在到期后验证自己当初说得对不对——QuantItera 把每一次事前判断、到期自动验证与复盘经验回流连成真正能自我进化的闭环。</b>
+  <b>Why QuantItera:</b> Most ad-hoc AI research chats and backtest scripts generate opinions without keeping an immutable ledger, enforcing point-in-time availability boundaries, or verifying predictions at maturity. <b>QuantItera</b> turns timestamped judgements, prior expectations, and scoped maturity checks into a deterministic, auditable feedback loop in pure Python.
+  <br /><br />
+  <b>核心痛点：</b>普通 AI 投研对话与传统回测脚本往往只管输出观点或拟合历史参数，缺乏不可变事前账本、点时间可获知边界与到期自动核验。<b>QuantItera</b> 用纯 Python 将事前判断、预期对照、到期复盘与经验回流连接成可审计闭环。
 </blockquote>
 
 <img src="docs/assets/demo.png" alt="QuantItera real CLI and research report output from examples/research_demo.py" width="100%" />
 
 </div>
 
-### ⚡ 3 行跑通完整闭环（无需 API Key）
+---
+
+## ⚡ 5-Minute Runnable Quickstart（无需 API Key）
+
+Run the synthetic end-to-end closed loop (prior expectations → mechanism cards → maturity validation → next-round feedback → private model integration) or bootstrap a blank private workspace in under 5 minutes:
 
 ```sh
 git clone https://github.com/wysking/quantitera.git && cd quantitera
 python -m pip install -e .
+
+# 1) Run the complete synthetic closed-loop tutorial (no API key or private data required)
 python -m examples.research_demo --workspace ../quantitera-tutorial
+
+# 2) Run the synthetic cash-flow-adjusted live portfolio TWR scorecard demo
+python -m examples.performance_demo --workspace ../quantitera-performance-demo
+
+# 3) Or initialize and inspect your own clean private workspace via CLI
+python -m research_engine init --workspace ../my-research
+python -m research_engine refresh --workspace ../my-research
+python -m research_engine discuss --workspace ../my-research --asset my_asset
+python -m research_engine performance --workspace ../my-research
 ```
 
 > [!TIP]
-> ⭐ **如果这个「会到期验证自己判断」的开源量化研究引擎对你有启发，请点亮右上角 Star 支持项目持续迭代！**
-> 完整系统架构、核心能力矩阵与 10 步教程见 **[《QuantItera 完整技术指南》(docs/overview.md)](docs/overview.md)**。
+> Complete architecture walkthrough & 10-step guide: **[English Technical Guide (docs/overview.en.md)](docs/overview.en.md)** · **[中文完整技术指南 (docs/overview.md)](docs/overview.md)** · **[Agent Reference (docs/agent-reference.md)](docs/agent-reference.md)**
 
 ---
 
-## 🔥 为什么选择 QuantItera（对比传统方案）
+## 🏗️ Core Architecture（Public Engine vs. Private Workspace）
 
-| 维度 | 传统回测脚本 | 普通 AI 聊天投研 | **QuantItera 闭环引擎** |
+```mermaid
+flowchart TB
+    subgraph Engine["Public Engine (research_engine/)"]
+        direction TB
+        CLI["CLI & Staged Processor (__main__.py / processor.py)"]
+        Ledger["Append-Only Ledger & Knowledge (workspace.py / knowledge.py)"]
+        Guards["Point-in-Time Evidence, Priors & Mechanisms (evidence.py / expectations.py / mechanisms.py / conflicts.py)"]
+        Review["Scoped Maturity Review & Feedback (reviews.py / review_cycle.py / market_data.py / identity.py)"]
+        Score["Dual Scorecards (performance.py / live_performance.py)"]
+        Hook["Optional Provider Interface (integration.py)"]
+
+        CLI --> Ledger
+        Guards --> Ledger
+        Ledger --> Review
+        Review --> Ledger
+        Review --> Score
+        Ledger --> Hook
+    end
+
+    subgraph Workspace["User Private Workspace (quantitera init)"]
+        direction LR
+        Inbox["inbox/*.json (requests)"] -->|"atomic staging"| CLI
+        CLI -->|"SHA-256 receipts"| Outbox["outbox/*.json"]
+        Inputs["inputs/market.json & live_performance.json"] --> Review
+        Inputs --> Score
+        Private["Optional Private Models (provider)"] <--> Hook
+        Ledger --> Exports["exports/ (current_state, mechanisms, review_queue, reports)"]
+        Score --> Exports
+    end
+
+    Exports -->|"discuss injects asset + all feedback"| Agent["Researcher / AI Assistant (Gemini / ChatGPT / MCP)"]
+    Agent -->|"save_decision / record_evidence / record_review"| Inbox
+```
+
+---
+
+## 🔥 Why QuantItera vs. Traditional Alternatives
+
+| Dimension | Traditional Backtest Scripts | Ad-Hoc AI Research Chats | **QuantItera Closed-Loop Engine** |
 | :--- | :--- | :--- | :--- |
-| **事前可追溯性** | ❌ 易过拟合、事后调参改写历史 | ❌ 对话散落，无统一时间戳账本 | ✅ **不可变事件账本**（绑定发布时间、首次获知时间与事前预期） |
-| **到期结果验证** | ⚠️ 仅回看历史，无前向到期检验 | ❌ 说完即忘，从不回头核对预测 | ✅ **按 `review_at` 自动核对成熟窗口**（自动判定 `supported` / `refuted`） |
-| **复杂机制与归因** | ❌ 价格涨跌直接等同于策略有效 | ⚠️ 纯文字主观复盘，无结构化缺口 | ✅ **价格验证与机制归因分离**（保留竞争解释与 `evidence_gaps`） |
-| **经验复利回流** | ❌ 历史错判不会自动提醒下轮研究 | ❌ 新开会话即丢失历史反驳教训 | ✅ **每次 `discuss` 与模型运行自动注入历史反驳与有效机制** |
-| **数据与模型隐私** | ✅ 本地运行 | ❌ 需手动搬运数据或暴露整仓权限 | ✅ **公开引擎 + 私有工作空间分层**（支持本地 `provider` 与全谷歌原生零断连桥接） |
+| **Point-in-Time Guards** | ⚠️ Easy to leak future revisions or closes | ❌ No availability or capture cutoffs | ✅ **Enforces `published_at`, `source_captured_at`, `available_at`, and bar availability** ([`evidence.py`](research_engine/evidence.py), [`market_data.py`](research_engine/market_data.py)) |
+| **Ex-Ante Expectations** | ❌ Often fits parameters ex-post | ❌ Conflates price action with prior consensus | ✅ **Requires pre-event priors matching target/unit/horizon; never averages conflicting sources** ([`expectations.py`](research_engine/expectations.py)) |
+| **Maturity Validation** | ⚠️ Backward-looking historical fit only | ❌ Generates opinions and forgets them | ✅ **Automated `review_at` checks (`market` vs. `research`/`policy` queues with `window_sha256`)** ([`review_cycle.py`](research_engine/review_cycle.py)) |
+| **Mechanism Attribution** | ❌ Equates price moves with causal proof | ⚠️ Unstructured notes without tracked gaps | ✅ **Content-hash deduplicated mechanism cards; preserves `alternative_explanations` & `evidence_gaps`** ([`mechanisms.py`](research_engine/mechanisms.py), [`conflicts.py`](research_engine/conflicts.py)) |
+| **Compounding Memory** | ❌ Past mistakes stay disconnected | ❌ Context lost across chat sessions | ✅ **Asset-scoped `supersedes` & auto-injected `review_feedback` in every `discuss` and `model` run** ([`knowledge.py`](research_engine/knowledge.py), [`integration.py`](research_engine/integration.py)) |
+| **Scorecard Hygiene** | ⚠️ Mixes proxies, backtests, and account P&L | ❌ No standardized return accounting | ✅ **Separate Research Scorecard & Cash-Flow-Adjusted Live TWR Scorecard** ([`performance.py`](research_engine/performance.py), [`live_performance.py`](research_engine/live_performance.py)) |
 
 ---
 
-## 🧩 四步自我演进闭环（`Discover → Reason → Validate → Evolve`）
+## 🧩 4-Stage Self-Evolving Loop (`Discover → Reason → Validate → Evolve`)
 
 <table>
 <tr>
 <td width="25%" valign="top">
 
 ### 1️⃣ Discover
-**原始证据与事前预期**
-分开记录宏观/行业事件、市场一致预期与机制证据，严格保留 `published_at` 与 `available_at` 时间边界。
+**Primary Evidence & Priors**
+Records `event`, `expectation`, and `mechanism_evidence` separately with strict `published_at`, `source_captured_at`, and `available_at` cutoffs (`evidence.py`, `expectations.py`).
 
 </td>
 <td width="25%" valign="top">
 
 ### 2️⃣ Reason
-**机制推演与判断归档**
-结合支持/反证与竞争解释，调用个人资产与组合模型，将判断与验证条件（`review_at` / `review_spec`）写入不可变账本。
+**Mechanism & Judgement Archive**
+Evaluates supporting/counter evidence and competing explanations (`mechanisms.py`, `conflicts.py`), calls optional local models, and appends judgements with `review_at` / `review_spec`.
 
 </td>
 <td width="25%" valign="top">
 
 ### 3️⃣ Validate
-**到期自动客观检验**
-窗口成熟后自动对照同标的完整交易日收益或点位阈值；复杂机制与政策判断自动整理证据缺口进入复盘队列。
+**Automated Maturity Checks**
+Verifies full-window returns or level thresholds once registered trading sessions mature (`review_cycle.py`); keeps `research`/`policy` judgements in `awaiting_evaluation` with explicit gaps.
 
 </td>
 <td width="25%" valign="top">
 
 ### 4️⃣ Evolve
-**经验回流与双轨成绩**
-每次 `discuss` 自动召回历史反驳、错误与新假设并喂给模型，同步生成**研究成绩**与**实盘资金流调整（TWR）绩效**。
+**Feedback & Dual Scorecards**
+Every `discuss` advances due reviews first, recalls asset + global (`all`) refutations and hypotheses, and exports **Research** and **Live Portfolio TWR** scorecards (`performance.py`, `live_performance.py`).
 
 </td>
 </tr>
@@ -93,37 +151,64 @@ python -m examples.research_demo --workspace ../quantitera-tutorial
 
 ---
 
-## 🤖 双轨 AI 助手接入方案（ChatGPT & Gemini 全谷歌原生桥接）
+## 🧭 What QuantItera Is — and What It Is Not
 
-QuantItera 原生提供两套经过实战检验的 AI 接入方案，**全套桥接源码与可复制提示词已随本仓开源**（详见 **[《双轨 AI 接入与全谷歌原生桥接指南》(docs/ai-integration.md)](docs/ai-integration.md)**）：
+| **What QuantItera IS** | **What QuantItera IS NOT (Explicit Boundaries)** |
+| :--- | :--- |
+| ✅ An **immutable, file-backed research ledger** (`data/events/`) with staged atomic request processing (`inbox/` → `outbox/`). | ❌ **Not a trading execution or brokerage engine** — `execution_allowed` is hardcoded to `False` across every command, receipt, and provider output. |
+| ✅ A **lookahead-bias and source-boundary guard** enforcing point-in-time `available_at`, SHA-256 content hashes, and non-averaged prior comparisons. | ❌ **Not a point-in-time backtesting simulator or alpha generator** — `point_in_time_backtest_allowed` is `False` and `causal_status` never infers causality from price moves. |
+| ✅ A **knowledge supersession & maturity review orchestrator** linking prior expectations, scoped checks, and reusable review feedback. | ❌ **Not an exchange-calendar redistribution corpus** — finite source-derived schedule tables live in `quantitera_calendars/`, intentionally separated from the MIT engine and excluded from the XERJ reference subset (see [licenses/README.md](licenses/README.md)). |
+| ✅ A **conservative TWR & research scorecard generator** separating research verdicts from cash-flow-adjusted live account performance. | ❌ **Not a market-data scraper or GIPS compliance claim** — users supply `inputs/market.json` or a local `provider`; reports explicitly disclaim GIPS certification. |
+
+---
+
+## 🔎 Query QuantItera with AI Agents (XERJ Corpus Hub)
+
+QuantItera is indexed on the **[XERJ Corpus Hub (`wysking--quantitera`)](https://hub.xerj.org/corpus/wysking--quantitera)**. The Hub indexes the 5 public reference directories (`research_engine/`, `docs/`, `examples/`, `tests/`, `licenses/`) and intentionally excludes `quantitera_calendars/`.
+
+```sh
+# Conceptual architecture and invariant lookup
+xerj ask "How does QuantItera prevent lookahead bias and silent prior averaging?" --corpus wysking--quantitera
+
+# Exact symbol definition (--def) lookups on core Python contracts
+xerj ask --def visible_records --corpus wysking--quantitera
+xerj ask --def compare --corpus wysking--quantitera
+xerj ask --def build_knowledge_views --corpus wysking--quantitera
+xerj ask --def live_portfolio_performance --corpus wysking--quantitera
+```
+
+---
+
+## 🤖 Dual-Track AI Integration (ChatGPT & Gemini Google-Native Bridge)
+
+QuantItera ships two production-tested AI integration routes with open-source bridge code and copy-ready instructions (see **[中文桥接指南](docs/ai-integration.md)** · **[English Bridge Guide](docs/ai-integration.en.md)**):
 
 <table>
 <tr>
 <td width="50%" valign="top">
 
-### 🅰️ 方案 A：ChatGPT / Claude / 通用 MCP 路线
+### 🅰️ Route A: ChatGPT / Claude / Universal MCP
 **`GitHub Connector / Remote MCP` ⇄ `Private GitHub Repo`**
 
-- **适用环境**：ChatGPT Plus / Pro（Projects + Scheduled Tasks）、Claude Desktop、Cursor 等。
-- **工作链路**：
-  1. AI 助手直接读取私有仓库中的 [AI_WORKFLOW.md](research_engine/workspace_template/AI_WORKFLOW.md) 与 `exports/current_state.json`。
-  2. 讨论形成判断后，直接向 `inbox/<request_id>.json` 提交结构化请求。
-  3. GitHub Actions 自动串行运行 `refresh` 并生成 `outbox/<request_id>.json` 回执。
-- 👉 **[查看 ChatGPT Project 指令与定时任务模板](docs/ai-integration.md#%EF%B8%8F-方案-achatgptprojects--scheduled-tasks-通用-mcp-配置)**
+- **Best For**: ChatGPT Plus / Pro (Projects + Scheduled Tasks), Claude Desktop, Cursor, and MCP clients.
+- **Workflow**:
+  1. AI reads [AI_WORKFLOW.md](research_engine/workspace_template/AI_WORKFLOW.md) and `exports/current_state.json` from your private workspace repo.
+  2. Commits structured judgements to `inbox/<request_id>.json`.
+  3. GitHub Actions serially executes `refresh` and writes `outbox/<request_id>.json` receipts.
+- 👉 **[ChatGPT Project & Scheduled Task Templates](docs/ai-integration.md#%EF%B8%8F-方案-achatgptprojects--scheduled-tasks-通用-mcp-配置)**
 
 </td>
 <td width="50%" valign="top">
 
-### 🅱️ 方案 B：Gemini 全谷歌原生桥接路线 ⭐
+### 🅱️ Route B: Gemini Google-Native Bridge ⭐
 **`Google Drive + Gmail` ⇄ `Google Apps Script` ⇄ `GitHub Actions`**
 
-- **适用环境**：Gemini（Google AI Pro / Workspace）Skills（Gems）与 Scheduled Tasks（定时任务）。
-- **为什么极力推荐**：**100% 调用 Google 第一方原生连接器**，彻底根治第三方远程 MCP 断连、7 天 OAuth 过期与后台定时任务无法无确认落盘的顽疾！
-- **工作链路**：
-  1. **下行只读镜像**：GitHub 最新协议、状态、研究报告与同步日志自动同步至 Google Drive `QuantItera-Cloud/` 下的 **4 份固定 ID Google Docs**（`Quant-1` ~ `Quant-4`），Gemini 通过 `@Google Drive` 实时秒读。
-  2. **上行多通道投递**：Gemini 通过 `@Gmail` 创建主题为 `[QUANT-INBOX] <id>` 的草稿（或写入 Drive `Quant-Inbox`）。
-  3. **5 分钟离线强校验同步**：托管在你个人账号下的 **[google_bridge/Code.gs](google_bridge/Code.gs)** 每 5 分钟自动校验 Schema、拦截弯引号/非法字段并单向推入 GitHub。
-- 👉 **[5 分钟部署指南 & 可复制 Gemini Skill 指令](docs/ai-integration.md#%EF%B8%8F-方案-bgemini-全谷歌原生桥接google-drive--gmail--apps-script)** · **[查看 `Code.gs` 源码](google_bridge/Code.gs)**
+- **Best For**: Gemini (Google AI Pro / Workspace) Skills (Gems) and Scheduled Tasks.
+- **Why Recommended**: Uses **first-party Google connectors** (`@Google Drive` + `@Gmail`), avoiding third-party remote MCP disconnections and unattended scheduled-task write failures.
+- **Workflow**:
+  1. **Downlink Read-Only Mirrors**: Protocols, state, reports, and sync logs mirror to 4 fixed-ID Google Docs (`Quant-1` ~ `Quant-4`) inside `QuantItera-Cloud/`.
+  2. **Uplink Delivery & Offline Validation**: Gemini drafts `[QUANT-INBOX] <id>` via `@Gmail` (or writes Drive `Quant-Inbox`), validated every 5 minutes by **[google_bridge/Code.gs](google_bridge/Code.gs)** before pushing to GitHub.
+- 👉 **[5-Min Deployment Guide & Gemini Prompts](docs/ai-integration.md#%EF%B8%8F-方案-bgemini-全谷歌原生桥接google-drive--gmail--apps-script)** · **[View `Code.gs`](google_bridge/Code.gs)**
 
 </td>
 </tr>
@@ -131,34 +216,35 @@ QuantItera 原生提供两套经过实战检验的 AI 接入方案，**全套桥
 
 ---
 
-## 📚 文档与真实报告导航
+## 📚 Documentation & Live Sample Outputs
 
 <table>
 <tr>
 <td width="50%" valign="top">
 
-### 📖 核心文档与开发指南
-- 📘 **[完整技术指南（架构全景与 10 步教程）](docs/overview.md)** · **[English Guide](docs/overview.en.md)**
-- 🤖 **[双轨 AI 接入与全谷歌原生桥接指南](docs/ai-integration.md)** · **[English Bridge Guide](docs/ai-integration.en.md)**
-- 🚀 **[新用户从零上手指南](docs/getting-started.md)** · **[自动刷新运维指南](docs/automation.md)**
-- 🏗️ **[系统架构说明](docs/architecture.md)** · **[研究方法论](docs/research-method.md)**
-- 🔌 **[接入个人模型 (`provider` 接口)](docs/providers.md)** · **[成绩统计口径](docs/performance.md)**
-- 📦 **[v0.5.0 发布说明](docs/release-v0.5.0.md)** · **[更新日志](CHANGELOG.md)** · **[贡献指南](CONTRIBUTING.md)** · **[来源边界](docs/reuse.md)**
+### 📖 Core Reference & Guides
+- 🧠 **[Agent & Architect Reference (EN)](docs/agent-reference.md)** · **[Invariants & Boundaries (EN)](docs/invariants-and-boundaries.md)** · **[Glossary (EN)](docs/glossary.md)**
+- 📘 **[完整技术指南 (docs/overview.md)](docs/overview.md)** · **[Full Technical Guide (docs/overview.en.md)](docs/overview.en.md)**
+- 🤖 **[双轨 AI 接入指南 (docs/ai-integration.md)](docs/ai-integration.md)** · **[English Bridge Guide](docs/ai-integration.en.md)**
+- 🚀 **[新用户入门指南 (docs/getting-started.md)](docs/getting-started.md)** · **[自动刷新运维 (docs/automation.md)](docs/automation.md)**
+- 🏗️ **[系统架构说明 (docs/architecture.md)](docs/architecture.md)** · **[研究方法论 (docs/research-method.md)](docs/research-method.md)**
+- 🔌 **[私有模型接口 (`provider`)](docs/providers.md)** · **[双轨成绩口径 (docs/performance.md)](docs/performance.md)**
+- 📦 **[v0.5.0 发布说明](docs/release-v0.5.0.md)** · **[Changelog](CHANGELOG.md)** · **[Contributing](CONTRIBUTING.md)** · **[Provenance & Hub Scope](docs/reuse.md)**
 
 </td>
 <td width="50%" valign="top">
 
-### 📊 在线预览引擎真实输出样例
-无需安装，直接点击查看 `examples/` 运行生成的结构化报告：
-- 🔬 **[研究闭环报告 (`research_report.md`)](examples/research/research_report.md)**
-  *展示事前预期对照、机制支持/反证、到期验证与下一轮反馈*
-- 🗂️ **[完整结构化摘要 (`summary.json`)](examples/research/summary.json)**
-  *展示模型版本追踪、`review_feedback` 与幂等检查结果*
-- 🎯 **[长期研究成绩单 (`research_performance.md`)](examples/research/research_performance.md)**
-  *按资产、期限与版本统计支持/反驳/未打分复盘进度*
-- 💹 **[账户 TWR 实盘绩效报告 (`live_portfolio_performance.md`)](examples/performance/live_portfolio_performance.md)**
-  *处理外部出入金、费用与基准对比的时间加权收益报告*
-- 🌐 **[可选脱敏公开摘要 (`shareable/`)](examples/performance/shareable/live_portfolio_performance.md)**
+### 📊 Synthetic Sample Outputs (`examples/`)
+Inspect real structured outputs generated directly from `examples/` without installing:
+- 🔬 **[Closed-Loop Research Report (`research_report.md`)](examples/research/research_report.md)**
+  *Prior expectation comparison, mechanism support/counter evidence, maturity checks & next-round feedback*
+- 🗂️ **[Structured Tutorial Summary (`summary.json`)](examples/research/summary.json)**
+  *Model version tracking, `review_feedback`, and idempotency verification*
+- 🎯 **[Research Track Record (`research_performance.md`)](examples/research/research_performance.md)**
+  *Supported, refuted, and unscored review counts by asset, horizon, and model version*
+- 💹 **[Live Portfolio TWR Report (`live_portfolio_performance.md`)](examples/performance/live_portfolio_performance.md)**
+  *Cash-flow-adjusted time-weighted return (TWR), embedded fee handling, and benchmark comparison*
+- 🌐 **[Optional Shareable Summary (`shareable/`)](examples/performance/shareable/live_portfolio_performance.md)**
 
 </td>
 </tr>
@@ -168,6 +254,6 @@ QuantItera 原生提供两套经过实战检验的 AI 接入方案，**全套桥
 
 ---
 
-Released under the [MIT License](LICENSE) · **Discover. Reason. Validate. Evolve.**
+Original engine code & documentation released under the [MIT License](LICENSE) (see [NOTICE.md](NOTICE.md) and [licenses/README.md](licenses/README.md) for calendar provenance) · **Discover. Reason. Validate. Evolve.**
 
 </div>

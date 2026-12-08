@@ -1,19 +1,26 @@
-"""Actual-account arithmetic. Model prices and trades never revalue an account."""
-from datetime import date
+# SPDX-License-Identifier: MIT
+"""Actual-account performance arithmetic. Model prices and trades never revalue an account."""
+from __future__ import annotations
+
+from datetime import date, datetime
 from math import isfinite, sqrt
 from statistics import mean, stdev
 from zoneinfo import ZoneInfo
 
 from research_engine import calendar
 
+__all__ = ["METRICS", "number", "money", "live_portfolio_performance"]
 
-def number(value):
+
+def number(value: object) -> float:
+    """Validate and coerce a finite non-boolean numeric amount to ``float``."""
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not isfinite(value):
         raise ValueError("finite_amount_required")
     return float(value)
 
 
-def money(record, base):
+def money(record: dict, base: str) -> float:
+    """Convert an amount record to ``base`` currency using same-day sourced FX if foreign."""
     value = number(record["value"])
     if record.get("currency") == base:
         return value
@@ -39,7 +46,21 @@ METRICS = ("investment_principal", "net_external_flows", "cumulative_profit", "t
            "annualized_return", "max_drawdown", "annualized_volatility", "sharpe_ratio")
 
 
-def live_portfolio_performance(data, clock):
+def live_portfolio_performance(data: dict, clock: datetime) -> dict:
+    """Compute cash-flow-adjusted live portfolio TWR, risk metrics, and explicit data gaps.
+
+    Enforces strict account boundaries:
+    - Excludes valuations after ``clock`` or unfinished same-day ``end_of_day`` closes.
+    - Requires explicit ``coverage`` (``external_flows_complete``, ``costs_complete``,
+      ``source_refs``) and ``complete_account=True`` closing snapshots.
+    - Computes geometrically linked time-weighted return across flow/fee dates,
+      distinguishing embedded fees (``included_in_valuation=True``) from
+      outside-account fees; does not approximate via Dietz or interpolate gaps.
+    - Annualizes return only when the observed span is ``>= 365`` days, computes
+      drawdown/volatility/Sharpe only against complete declared calendars, checks
+      ``total_return`` benchmarks, links only explicit ``trade_links``, and does
+      not claim GIPS compliance.
+    """
     base = data.get("base_currency")
     metrics = {key: _missing("complete_account_values_and_external_flows_required") for key in METRICS}
     metrics["investment_principal"] = _missing("documented_invested_principal_since_inception_required")

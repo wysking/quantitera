@@ -204,6 +204,7 @@ Implement `provide(workspace, clock, operation, **kwargs)` to pass asset-level a
 
 | Topic | Document | Description |
 | :--- | :--- | :--- |
+| 🧠 Agent Reference | [Agent Reference](agent-reference.md) · [Invariants](invariants-and-boundaries.md) · [Glossary](glossary.md) | Symbol index for `--def` lookups, enforced lookahead/ledger invariants, and standard glossary |
 | 🚀 Getting Started | [Getting Started Guide](getting-started.md) | 10-step walkthrough from installation to a working private workspace |
 | 🤖 AI & Google Bridge | [Dual-Track AI & Google Bridge Guide](ai-integration.en.md) · [Code.gs](../google_bridge/Code.gs) | Complete ChatGPT (MCP) & Gemini (Drive/Gmail + Apps Script) setup and source |
 | 🏗️ Architecture | [Architecture Guide](architecture.md) | Module responsibilities and the full lifecycle of a judgement |

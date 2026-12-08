@@ -1,16 +1,40 @@
-"""Small workspace boundary extracted from the existing immutable ledger API."""
+# SPDX-License-Identifier: MIT
+"""Append-only workspace event ledger, atomic LF JSON persistence, and operations."""
+from __future__ import annotations
+
 from datetime import datetime, timezone, timedelta
 import hashlib
 import json
 from pathlib import Path
 import re
 from research_engine.knowledge import build_knowledge_views, RECORD_KINDS
+
 UTC8 = timezone(timedelta(hours=8))
+__all__ = [
+    "UTC8",
+    "now",
+    "write_json",
+    "read_json",
+    "identifier",
+    "events",
+    "append_event",
+    "save_decision",
+    "factor_candidates",
+    "evidence_refs",
+    "record_review",
+    "classify_decision",
+    "context",
+    "apply_operation",
+]
+
+
 def now() -> datetime:
+    """Return the current wall-clock timestamp in ``UTC+8``."""
     return datetime.now(UTC8)
 
 
 def write_json(path: Path, value: object) -> None:
+    """Atomically write UTF-8 JSON with deterministic LF newlines via temp-file replace."""
     path.parent.mkdir(parents=True, exist_ok=True)
     text = json.dumps(value, ensure_ascii=False, indent=2, default=str, allow_nan=False) + "\n"
     temp = path.with_suffix(".tmp")
@@ -19,20 +43,28 @@ def write_json(path: Path, value: object) -> None:
 
 
 def read_json(path: Path, default=None):
+    """Read and parse UTF-8 JSON from ``path``, returning ``default`` if absent."""
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else default
 
 
 def identifier(value: str) -> str:
+    """Validate a ledger identifier matching ``[A-Za-z0-9][A-Za-z0-9_-]{2,79}``."""
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{2,79}", value):
         raise ValueError("记录编号须为3—80位字母、数字、横线或下划线")
     return value
 
 
 def events(root: Path) -> list[dict]:
+    """Load all persisted event JSON files from ``data/events`` in sorted filename order."""
     return [read_json(p) for p in sorted((root / "data/events").glob("*.json"))]
 
 
 def append_event(root: Path, event: dict, clock: datetime) -> dict:
+    """Append an immutable event to ``data/events/<id>.json``; reject conflicting rewrites.
+
+    If an identical payload (ignoring ``recorded_at``) already exists at the same
+    ID, returns the existing record idempotently without overwriting it.
+    """
     key = identifier(event["id"])
     path = root / "data/events" / f"{key}.json"
     previous = read_json(path)
@@ -46,6 +78,12 @@ def append_event(root: Path, event: dict, clock: datetime) -> dict:
 
 
 def save_decision(root: Path, inputs: dict, clock: datetime) -> dict:
+    """Validate and append a ``discussion_decision`` event with optional ``review_spec``.
+
+    Requires ``review_at`` whenever ``review_spec`` is supplied, validates
+    ``status``/``horizon``/``record_kind`` enums and list fields, optionally calls
+    the provider ``factor_candidates`` capability, and fixes ``execution_status='not_confirmed'``.
+    """
     from research_engine.review_cycle import parse_spec
     review_spec = parse_spec(inputs.get("review_spec"))
     from research_engine.knowledge import RECORD_KINDS, VALID_HORIZONS, VALID_STATUSES, _list
@@ -89,8 +127,9 @@ def save_decision(root: Path, inputs: dict, clock: datetime) -> dict:
     return append_event(root, event, clock)
 
 
-def factor_candidates(root, inputs, clock, event):
-    """The workspace's existing factor system owns definition and eligibility."""
+def factor_candidates(root: Path, inputs: dict, clock: datetime, event: dict) -> list:
+    """Validate optional candidate-factor payloads via the provider's existing pipeline."""
+    # The workspace's existing factor system owns definition and eligibility.
     if not inputs.get("factor_candidates"):
         return []
     from research_engine.integration import optional
@@ -104,6 +143,7 @@ def factor_candidates(root, inputs, clock, event):
 
 
 def evidence_refs(value: str) -> list[str]:
+    """Parse and validate a non-empty JSON string array of traceable ``source_refs``."""
     refs = json.loads(value or "[]")
     if not isinstance(refs, list) or not refs or any(not isinstance(x, str) or not x.strip() for x in refs):
         raise ValueError("source_refs须为非空JSON字符串数组，注明可追溯证据")
@@ -111,6 +151,12 @@ def evidence_refs(value: str) -> list[str]:
 
 
 def record_review(root: Path, inputs: dict, clock: datetime) -> dict:
+    """Validate and append a manual or scoped ``review_completion`` event.
+
+    Verifies the target review task is currently ``due`` or ``awaiting_evaluation``
+    (preventing premature or duplicate closure), preserves original decision
+    metadata, and enforces ``evidence_gaps`` when ``status='awaiting_evaluation'``.
+    """
     from research_engine.review_cycle import parse_result, review_metadata
     key = identifier(inputs.get("reference", ""))
     review_id = str(inputs.get("review_id", ""))
@@ -155,6 +201,7 @@ def record_review(root: Path, inputs: dict, clock: datetime) -> dict:
 
 
 def classify_decision(root: Path, inputs: dict, clock: datetime) -> dict:
+    """Append a ``knowledge_annotation`` to classify, archive, or expire a decision."""
     key, target = identifier(inputs.get("reference", "")), identifier(inputs.get("target_id", ""))
     kind, status = str(inputs.get("record_kind", "")), str(inputs.get("status", ""))
     if kind and kind not in RECORD_KINDS:
@@ -175,7 +222,8 @@ def classify_decision(root: Path, inputs: dict, clock: datetime) -> dict:
     return append_event(root, event, clock)
 
 
-def context(root, clock):
+def context(root: Path, clock: datetime) -> dict:
+    """Merge read-only provider history with local events at ``clock`` and rebuild knowledge views."""
     from research_engine.calendar import aware
     from research_engine.integration import history
     aware(clock)
@@ -188,7 +236,8 @@ def context(root, clock):
     return build_knowledge_views(root, known, clock.isoformat())
 
 
-def apply_operation(root, inputs, clock, record_id=None):
+def apply_operation(root: Path, inputs: dict, clock: datetime, record_id: str | None = None):
+    """Execute a validated workspace operation and rebuild knowledge, mechanisms, and exports."""
     from research_engine.review_cycle import advance_reviews
     from research_engine.evidence import record
     operation = inputs["operation"]

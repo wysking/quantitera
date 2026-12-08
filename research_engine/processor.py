@@ -1,4 +1,5 @@
-"""Process immutable requests created by the GitHub plugin; publish machine-readable receipts."""
+# SPDX-License-Identifier: MIT
+"""Validate and execute immutable workspace requests atomically; emit SHA-256 receipts."""
 from __future__ import annotations
 
 import argparse
@@ -16,6 +17,15 @@ OPERATIONS = {"save_decision", "record_review", "classify_decision", "record_evi
 FIELDS = {"reference", "asset", "note", "assets", "subjects", "topics", "aliases", "horizon", "status", "confidence", "question",
           "facts", "user_hypotheses", "model_inference", "conclusion", "invalidation", "review_at", "supersedes", "related_ids",
           "source_refs", "review_id", "target_id", "record_kind", "review_spec", "review_result", "evidence", "factor_candidates"}
+__all__ = [
+    "OPERATIONS",
+    "FIELDS",
+    "RequestFileError",
+    "validate_request",
+    "process_one",
+    "process_pending",
+    "main",
+]
 
 
 class RequestFileError(ValueError):
@@ -27,6 +37,7 @@ class RequestFileError(ValueError):
 
 
 def validate_request(payload: object) -> dict:
+    """Validate top-level request schema, operation, input field allowlist, and types."""
     if not isinstance(payload, dict) or set(payload) != {"version", "operation", "inputs"}:
         raise ValueError("请求必须包含且仅包含version、operation、inputs")
     if type(payload["version"]) is not int or payload["version"] != 1:
@@ -52,6 +63,13 @@ def validate_request(payload: object) -> dict:
 
 
 def process_one(root: Path, path: Path, clock: datetime) -> dict:
+    """Process one ``inbox/<request_id>.json`` request inside an isolated staging copy.
+
+    Enforces regular-file and filename rules, replays unchanged receipts via
+    ``request_sha256``, rejects mutated requests without overwriting prior receipts,
+    executes ``apply_operation`` in a temporary directory so failures cannot
+    mutate ``data/events/``, and atomically copies outputs plus ``outbox/`` receipt.
+    """
     root, path = root.resolve(), path.absolute()
     if path.parent != root / "inbox" or path.is_symlink():
         raise RequestFileError("仅支持inbox中的普通JSON请求")
@@ -98,6 +116,7 @@ def process_one(root: Path, path: Path, clock: datetime) -> dict:
 
 
 def process_pending(root: Path, clock: datetime | None = None) -> list[dict]:
+    """Process all sorted ``inbox/*.json`` files at one cutoff ``clock``, recording file errors safely."""
     clock = clock or now()
     receipts = []
     for path in sorted((root / "inbox").glob("*.json")):
@@ -126,6 +145,7 @@ def process_pending(root: Path, clock: datetime | None = None) -> list[dict]:
 
 
 def main() -> int:
+    """CLI entrypoint for batch-processing pending ``inbox/*.json`` requests under ``--root``."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", type=Path, default=Path.cwd())
     args = parser.parse_args()

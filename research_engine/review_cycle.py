@@ -1,4 +1,7 @@
-"""Due reviews use the existing queue, immutable review events and saved inputs."""
+# SPDX-License-Identifier: MIT
+"""Scoped maturity verification, immutable review completions, and feedback extraction."""
+from __future__ import annotations
+
 from datetime import date, datetime
 import json
 from math import isfinite
@@ -11,10 +14,29 @@ from research_engine.identity import require_identity
 
 LEARNING_FIELDS = ("supported", "refuted", "errors", "evidence_gaps", "mechanisms", "next_hypotheses", "competing_explanations")
 KINDS = {"market", "research", "policy"}
+__all__ = [
+    "LEARNING_FIELDS",
+    "KINDS",
+    "parse_spec",
+    "parse_result",
+    "original_for",
+    "review_metadata",
+    "compare",
+    "assess",
+    "advance_reviews",
+    "latest_reviews",
+    "feedback_for",
+    "load_feedback",
+]
 
 
-def parse_spec(raw):
-    """Small, explicit checks; never infer a forecast from a preference or prose."""
+def parse_spec(raw: object) -> dict | None:
+    """Validate and normalize a ``review_spec`` JSON payload (``market``/``research``/``policy``).
+
+    For ``checks``, enforces registered instrument identity, ``close_return_pct`` or
+    ``close_level`` metrics, ``gte``/``lte`` operators, open trading sessions at
+    endpoints, a maximum 730-day window, and finite numeric thresholds.
+    """
     if not raw:
         return None
     spec = json.loads(raw) if isinstance(raw, str) else raw
@@ -60,7 +82,8 @@ def _strings(value, name):
     return value
 
 
-def parse_result(raw):
+def parse_result(raw: object) -> dict | None:
+    """Validate a ``review_result`` payload across the 7 structured ``LEARNING_FIELDS``."""
     if not raw:
         return None
     value = json.loads(raw) if isinstance(raw, str) else raw
@@ -69,7 +92,8 @@ def parse_result(raw):
     return {field: _strings(value.get(field, []), field) for field in LEARNING_FIELDS}
 
 
-def original_for(root, task):
+def original_for(root: Path, task: dict) -> tuple[dict | None, list[str]]:
+    """Load the original decision snapshot (without embedded ``reviews``) and source path."""
     from research_engine.workspace import read_json
     relative = task.get("original_detail_path") or task["detail_path"]
     original = read_json(root / relative)
@@ -78,7 +102,8 @@ def original_for(root, task):
     return original, [relative]
 
 
-def review_metadata(root, task):
+def review_metadata(root: Path, task: dict) -> dict:
+    """Extract immutable linkage metadata tying a review back to its original decision."""
     original, refs = original_for(root, task)
     return {"decision_id": task["decision_id"], "assets": task["assets"],
             "topics": task["topics"], "original": original, "original_source_refs": refs,
@@ -86,7 +111,14 @@ def review_metadata(root, task):
                 "decision_date", "assets", "topics", "discussion_dir", "window") if k in task}}
 
 
-def compare(check, bundle, clock):
+def compare(check: dict, bundle: dict, clock: datetime) -> dict:
+    """Evaluate one objective market ``check`` against full, available session bars.
+
+    Verifies exact instrument identity, window maturity at ``clock``, and absence
+    of missing trading sessions. Uses ``adjusted_close`` for ``close_return_pct``
+    and raw ``close`` for ``close_level``, hashing the exact window into
+    ``window_sha256`` and leaving ``actual_account_return=None``.
+    """
     result = {"claim": check["claim"], "condition": check, "status": "insufficient_evidence"}
     history = bundle.get("histories", {}).get(check["history_key"])
     if not history:
@@ -127,7 +159,14 @@ def _spec(root, task, original):
             "evidence_gaps": ["原记录未登记机器可判定条件，须通过ChatGPT核对原结论及失效条件。"]}, "unstructured_original"
 
 
-def assess(root, task, bundle, clock):
+def assess(root: Path, task: dict, bundle: dict, clock: datetime) -> dict:
+    """Assess a due or awaiting review task according to its scoped ``review_spec``.
+
+    ``market`` specs resolve to ``status='reviewed'`` (``supported``, ``refuted``,
+    or ``mixed``) only when all checks observe complete data without gaps.
+    ``research`` and ``policy`` specs remain ``awaiting_evaluation`` with explicit
+    ``evidence_gaps`` so price moves never close causal or policy judgements.
+    """
     meta = review_metadata(root, task)
     original = meta["original"]
     spec, spec_source = _spec(root, task, original)
@@ -181,7 +220,12 @@ def assess(root, task, bundle, clock):
             "execution_status": "not_inferred", "execution_allowed": False, "actual_account_return": None}
 
 
-def advance_reviews(root, clock, bundle=None):
+def advance_reviews(root: Path, clock: datetime, bundle: dict | None = None) -> dict:
+    """Evaluate all ``due`` and ``awaiting_evaluation`` tasks and append changed assessments.
+
+    Deduplicates unchanged assessments by semantic ``assessment_sha256`` so
+    repeated refreshes do not append redundant events.
+    """
     from research_engine.workspace import append_event, context, events
     from research_engine.market_data import load_bundle
     queue = context(root, clock)["review_queue"]
@@ -221,8 +265,13 @@ def _has_manual_analysis(event):
                     if field != "evidence_gaps"))
 
 
-def latest_reviews(reviews):
-    """Keep terminal results and manual analysis when automated gaps refresh."""
+def latest_reviews(reviews: list[dict]) -> dict[str, dict]:
+    """Select the latest effective review event per ``review_id`` with terminal retention.
+
+    Once a ``review_id`` reaches ``status='reviewed'`` or carries manual analysis
+    findings, subsequent automated ``awaiting_evaluation`` snapshots from
+    ``daily_review_v1`` cannot overwrite or hide it.
+    """
     latest = {}
     for event in sorted(reviews, key=lambda e: (datetime.fromisoformat(e["recorded_at"]), e["id"])):
         previous = latest.get(event["review_id"])
@@ -239,8 +288,13 @@ def latest_reviews(reviews):
     return latest
 
 
-def feedback_for(asset, reviews, decisions):
-    """Always included in the normal current_state entry, even for old assets."""
+def feedback_for(asset: str, reviews: list[dict], decisions: list[dict]) -> dict:
+    """Collect up to 5 recent completed, awaiting, and forward-observation feedback items.
+
+    Matches asset-specific and ``all`` global records in reverse chronological
+    instant order so prior refutations, errors, and next hypotheses inject into
+    ``current_state.json`` and model ``research_context``.
+    """
     by_id = {d["id"]: d for d in decisions}
     latest = latest_reviews(reviews)
     result = {"recent_completed": [], "awaiting_evaluation": [], "forward_observations": [], "detail_path": "exports/reviews.json"}
@@ -268,6 +322,7 @@ def feedback_for(asset, reviews, decisions):
     return result
 
 
-def load_feedback(root, asset):
+def load_feedback(root: Path, asset: str) -> dict:
+    """Read persisted ``review_feedback`` for ``asset`` from ``exports/current_state.json``."""
     from research_engine.workspace import read_json
     return read_json(root / "exports/current_state.json", {}).get("assets", {}).get(asset, {}).get("review_feedback", {})

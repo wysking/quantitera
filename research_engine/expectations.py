@@ -1,14 +1,17 @@
-"""Source-backed prior comparisons, never inferred from subsequent gold prices."""
+# SPDX-License-Identifier: MIT
+"""Source-backed prior expectation comparisons, never inferred from subsequent asset prices."""
+from __future__ import annotations
 
 from research_engine.evidence import stamp
 
 VERSION = "gold-prior-expectation-v2"
 EVENT_IDENTITY = ("event_id", "metric", "unit", "horizon", "observation_period")
 SOURCE_CONFLICTS = {"conflicting_event_sources", "conflicting_prior_sources"}
+__all__ = ["VERSION", "EVENT_IDENTITY", "SOURCE_CONFLICTS", "event_groups", "compare"]
 
 
-def event_groups(records):
-    """One comparable original event per declared target; retain every source ID."""
+def event_groups(records: list[dict]) -> list[list[dict]]:
+    """Group comparable original events by ``EVENT_IDENTITY`` while retaining every source ID."""
     groups = {}
     for event in (r for r in records if r["kind"] == "event"):
         comparable = (event["vintage_status"] == "original"
@@ -19,7 +22,27 @@ def event_groups(records):
     return list(groups.values())
 
 
-def compare(records):
+def compare(records: list[dict]) -> dict:
+    """Compare original events against pre-event prior expectations without averaging conflicts.
+
+    Invariants enforced:
+    - Only ``original``, ``available`` expectations with ``available_at < event.published_at``
+      and ``expectation_cutoff_at < event.published_at`` and matching
+      ``(metric, unit, horizon, observation_period)`` are eligible.
+    - Incompatible original events or multiple distinct prior sources are flagged as
+      ``conflicting_event_sources`` or ``conflicting_prior_sources`` instead of averaged.
+    - Only ``survey_consensus`` populates ``surprise``; ``company_guidance``,
+      ``analyst_view``, and ``model_projection`` record ``comparison_value`` and
+      ``comparison_label``; ``market_implied`` remains ``unknown`` without a
+      registered instrument/model.
+    - Always outputs ``predictive_rule_eligible=False`` and ``probability_up=None``.
+
+    Args:
+        records: Point-in-time visible evidence records from ``evidence.visible_records``.
+
+    Returns:
+        Prior expectation comparison summary across all event groups.
+    """
     results = []
     for group in event_groups(records):
         group = sorted(group, key=lambda r: (stamp(r["available_at"]), r["record_id"]))

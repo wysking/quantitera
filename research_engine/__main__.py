@@ -1,4 +1,7 @@
-"""QuantItera CLI. All mutable state belongs to an explicit private workspace."""
+# SPDX-License-Identifier: MIT
+"""QuantItera CLI entrypoints. All mutable state belongs to an explicit private workspace."""
+from __future__ import annotations
+
 import argparse
 from datetime import datetime
 import json
@@ -7,8 +10,22 @@ import shutil
 
 from research_engine.workspace import apply_operation, context, now, read_json
 
+__all__ = ["initialize", "discussion", "main"]
 
-def initialize(root):
+
+def initialize(root: Path) -> dict:
+    """Create a blank private research workspace from ``workspace_template``.
+
+    Args:
+        root: Target directory that must not exist or must be empty.
+
+    Returns:
+        Summary dictionary containing ``workspace``, ``status="initialized"``,
+        and ``execution_allowed=False``.
+
+    Raises:
+        ValueError: If ``root`` already exists and is non-empty.
+    """
     template = Path(__file__).with_name("workspace_template")
     if root.exists() and any(root.iterdir()):
         raise ValueError("workspace must be a new or empty directory")
@@ -20,7 +37,22 @@ def initialize(root):
     return {"workspace": str(root), "status": "initialized", "execution_allowed": False}
 
 
-def discussion(root, asset, clock):
+def discussion(root: Path, asset: str, clock: datetime) -> dict:
+    """Advance due reviews and build a structured research context packet.
+
+    Calls ``research_refresh`` first so matured checks update before returning
+    asset-level ``current_research``, global (``all``) feedback in
+    ``global_research``, ``economic_research`` mechanisms, and optional
+    ``workspace_research`` with ``execution_allowed=False``.
+
+    Args:
+        root: Initialized workspace root directory.
+        asset: Workspace subject identifier (or ``"all"`` for global scope).
+        clock: Timezone-aware evaluation cutoff timestamp.
+
+    Returns:
+        Structured discussion packet ready for human or AI assistant review.
+    """
     apply_operation(root, {"operation": "research_refresh"}, clock)
     states = read_json(root / "exports/current_state.json")["assets"]
     state = states.get(asset, {})
@@ -39,7 +71,19 @@ def discussion(root, asset, clock):
             ], "execution_allowed": False}
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
+    """Run the ``quantitera`` CLI across workspace commands and print JSON output.
+
+    Supports ``init``, ``refresh``, ``process``, ``status``, ``discuss``,
+    ``workspace``, ``model``, ``portfolio``, and ``performance`` with an
+    explicit ``--workspace`` path and optional timezone-aware ``--as-of`` clock.
+
+    Args:
+        argv: Optional argument list; defaults to ``sys.argv[1:]``.
+
+    Returns:
+        Process exit status code (``0`` on success).
+    """
     parser = argparse.ArgumentParser(prog="quantitera")
     parser.add_argument("command", choices=("init", "refresh", "process", "status", "discuss", "workspace", "model", "portfolio", "performance"))
     parser.add_argument("--workspace", type=Path, required=True)

@@ -1,19 +1,21 @@
 <div align="center">
 
 <p>
-  <a href="README.md"><b>🇨🇳 简体中文</b></a> ·
   <b>🇺🇸 English</b> ·
+  <a href="README.md"><b>🇨🇳 简体中文</b></a> ·
+  <a href="docs/agent-reference.md"><b>🧠 Agent Reference</b></a> ·
   <a href="docs/overview.en.md"><b>📖 Full Technical Guide</b></a> ·
   <a href="docs/ai-integration.en.md"><b>🤖 Dual-Track AI Bridge</b></a> ·
-  <a href="https://colab.research.google.com/github/wysking/quantitera/blob/main/demo.ipynb"><b>🚀 Run in Colab</b></a>
+  <a href="https://colab.research.google.com/github/wysking/quantitera/blob/main/demo.ipynb"><b>🚀 Run in Colab</b></a> ·
+  <a href="https://hub.xerj.org/corpus/wysking--quantitera"><b>🔎 XERJ Corpus Hub</b></a>
 </p>
 
-<img src="docs/assets/hero-banner.svg" alt="QuantItera — AI agent that validates its own predictions" width="100%" />
+<img src="docs/assets/hero-banner.svg" alt="QuantItera — Autonomous Iterative Quantitative Research Engine" width="100%" />
 
-<h3>AI agent that validates its own predictions · Open Autonomous Iterative Quant Research Engine</h3>
-<p><b>Discover. Reason. Validate. Evolve.</b></p>
+<h3>Evidence-First Quantitative Research Engine · Discover. Reason. Validate. Evolve.</h3>
 
 <p>
+  <a href="https://hub.xerj.org/corpus/wysking--quantitera"><img src="https://img.shields.io/badge/XERJ_Corpus_Hub-wysking--quantitera-0F172A?style=for-the-badge" alt="XERJ Corpus Hub" /></a>
   <a href="https://colab.research.google.com/github/wysking/quantitera/blob/main/demo.ipynb"><img src="https://img.shields.io/badge/Open_in_Colab-F9AB00?style=for-the-badge&logo=googlecolab&logoColor=white" alt="Open In Colab" /></a>
   <a href="docs/ai-integration.en.md"><img src="https://img.shields.io/badge/AI_Workflow-ChatGPT_%26_Gemini_Bridge-6366F1?style=for-the-badge&logo=googlegemini&logoColor=white" alt="ChatGPT & Gemini Bridge" /></a>
   <a href="pyproject.toml"><img src="https://img.shields.io/badge/Python-3.12%2B-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.12+" /></a>
@@ -23,36 +25,89 @@
 </p>
 
 <blockquote>
-  <b>💡 The Pain Point: 99% of AI research assistants and backtest scripts only generate opinions — they never keep an immutable ledger or check whether their past predictions actually came true at maturity. QuantItera closes the loop from timestamped judgements to automated outcome validation and reusable feedback.</b>
+  <b>The Problem:</b> Ad-hoc AI research chats and traditional backtest scripts routinely generate opinions or fit historical parameters without keeping an immutable ledger, enforcing point-in-time availability boundaries, or verifying whether past predictions held at maturity. <b>QuantItera</b> turns timestamped judgements, prior expectations, and scoped maturity reviews into an auditable closed loop in pure Python.
 </blockquote>
 
 <img src="docs/assets/demo.png" alt="QuantItera real CLI and research report output from examples/research_demo.py" width="100%" />
 
 </div>
 
-### ⚡ Run the Full Closed Loop in 3 Lines (No API Key Needed)
+---
+
+## ⚡ 5-Minute Runnable Quickstart (No API Key Needed)
+
+Run the synthetic closed-loop tutorial (prior expectations → mechanism cards → maturity validation → next-round feedback → private model integration) or bootstrap your own private workspace in under 5 minutes:
 
 ```sh
 git clone https://github.com/wysking/quantitera.git && cd quantitera
 python -m pip install -e .
+
+# 1) Run the complete synthetic closed-loop tutorial
 python -m examples.research_demo --workspace ../quantitera-tutorial
+
+# 2) Run the synthetic cash-flow-adjusted live portfolio TWR scorecard demo
+python -m examples.performance_demo --workspace ../quantitera-performance-demo
+
+# 3) Or initialize and inspect a clean private workspace via CLI
+python -m research_engine init --workspace ../my-research
+python -m research_engine refresh --workspace ../my-research
+python -m research_engine discuss --workspace ../my-research --asset my_asset
+python -m research_engine performance --workspace ../my-research
 ```
 
 > [!TIP]
-> ⭐ **If an open-source quant research engine that validates its own predictions at maturity resonates with you, please give us a Star in the top-right corner!**
-> The full architecture, capability matrix, and 10-step walkthrough are available in the **[Full Technical Guide (docs/overview.en.md)](docs/overview.en.md)**.
+> Deep dives & references: **[Agent & Architect Reference](docs/agent-reference.md)** · **[Invariants & Boundaries](docs/invariants-and-boundaries.md)** · **[Glossary](docs/glossary.md)** · **[Full Technical Guide](docs/overview.en.md)**
 
 ---
 
-## 🔥 Why QuantItera (vs. Traditional Tools)
+## 🏗️ Core Architecture (Public Engine vs. Private Workspace)
 
-| Dimension | Traditional Backtest Scripts | Ad-Hoc AI Chat Research | **QuantItera Closed-Loop Engine** |
+```mermaid
+flowchart TB
+    subgraph Engine["Public Engine (research_engine/)"]
+        direction TB
+        CLI["CLI & Staged Processor (__main__.py / processor.py)"]
+        Ledger["Append-Only Ledger & Knowledge (workspace.py / knowledge.py)"]
+        Guards["Point-in-Time Evidence, Priors & Mechanisms (evidence.py / expectations.py / mechanisms.py / conflicts.py)"]
+        Review["Scoped Maturity Review & Feedback (reviews.py / review_cycle.py / market_data.py / identity.py)"]
+        Score["Dual Scorecards (performance.py / live_performance.py)"]
+        Hook["Optional Provider Interface (integration.py)"]
+
+        CLI --> Ledger
+        Guards --> Ledger
+        Ledger --> Review
+        Review --> Ledger
+        Review --> Score
+        Ledger --> Hook
+    end
+
+    subgraph Workspace["User Private Workspace (quantitera init)"]
+        direction LR
+        Inbox["inbox/*.json (requests)"] -->|"atomic staging"| CLI
+        CLI -->|"SHA-256 receipts"| Outbox["outbox/*.json"]
+        Inputs["inputs/market.json & live_performance.json"] --> Review
+        Inputs --> Score
+        Private["Optional Private Models (provider)"] <--> Hook
+        Ledger --> Exports["exports/ (current_state, mechanisms, review_queue, reports)"]
+        Score --> Exports
+    end
+
+    Exports -->|"discuss injects asset + all feedback"| Agent["Researcher / AI Assistant (Gemini / ChatGPT / MCP)"]
+    Agent -->|"save_decision / record_evidence / record_review"| Inbox
+```
+
+---
+
+## 🔥 Why QuantItera vs. Traditional Alternatives
+
+| Dimension | Traditional Backtest Scripts | Ad-Hoc AI Research Chats | **QuantItera Closed-Loop Engine** |
 | :--- | :--- | :--- | :--- |
-| **Ex-Ante Traceability** | ❌ Prone to overfitting & rewritten parameters | ❌ Scattered chats, no timestamped ledger | ✅ **Immutable Event Ledger** (anchors publication, availability & prior expectations) |
-| **Maturity Validation** | ⚠️ Backward-looking only, no forward horizon checks | ❌ Generates opinions and forgets them | ✅ **Automated `review_at` Horizon Checks** (scores `supported` / `refuted` objectively) |
-| **Mechanism vs. Price** | ❌ Equates price moves directly with thesis validity | ⚠️ Free-text subjective notes without tracked gaps | ✅ **Separates Price Checks from Mechanism Attribution** (preserves competing explanations & `evidence_gaps`) |
-| **Compounding Memory** | ❌ Past wrong calls never inform future runs | ❌ New chat session loses prior refutations | ✅ **Auto-Injects Refutations & Surviving Mechanisms** into every `discuss` and model run |
-| **Data & Model Privacy** | ✅ Local execution | ❌ Manual copy-pasting or broad repo tokens | ✅ **Public Engine + Private Workspace Split** (supports local `provider` & zero-drop Google-Native Bridge) |
+| **Point-in-Time Guards** | ⚠️ Easy to leak future revisions or closes | ❌ No availability or capture cutoffs | ✅ **Enforces `published_at`, `source_captured_at`, `available_at`, and bar availability** ([`evidence.py`](research_engine/evidence.py), [`market_data.py`](research_engine/market_data.py)) |
+| **Ex-Ante Expectations** | ❌ Often fits parameters ex-post | ❌ Conflates price action with prior consensus | ✅ **Requires pre-event priors matching target/unit/horizon; never averages conflicting sources** ([`expectations.py`](research_engine/expectations.py)) |
+| **Maturity Validation** | ⚠️ Backward-looking historical fit only | ❌ Generates opinions and forgets them | ✅ **Automated `review_at` checks (`market` vs. `research`/`policy` queues with `window_sha256`)** ([`review_cycle.py`](research_engine/review_cycle.py)) |
+| **Mechanism Attribution** | ❌ Equates price moves with causal proof | ⚠️ Unstructured notes without tracked gaps | ✅ **Content-hash deduplicated mechanism cards; preserves `alternative_explanations` & `evidence_gaps`** ([`mechanisms.py`](research_engine/mechanisms.py), [`conflicts.py`](research_engine/conflicts.py)) |
+| **Compounding Memory** | ❌ Past mistakes stay disconnected | ❌ Context lost across chat sessions | ✅ **Asset-scoped `supersedes` & auto-injected `review_feedback` in every `discuss` and `model` run** ([`knowledge.py`](research_engine/knowledge.py), [`integration.py`](research_engine/integration.py)) |
+| **Scorecard Hygiene** | ⚠️ Mixes proxies, backtests, and account P&L | ❌ No standardized return accounting | ✅ **Separate Research Scorecard & Cash-Flow-Adjusted Live TWR Scorecard** ([`performance.py`](research_engine/performance.py), [`live_performance.py`](research_engine/live_performance.py)) |
 
 ---
 
@@ -64,28 +119,28 @@ python -m examples.research_demo --workspace ../quantitera-tutorial
 
 ### 1️⃣ Discover
 **Primary Evidence & Priors**
-Separately records macro/fundamental events, consensus expectations, and mechanism evidence while enforcing `published_at` vs. `available_at` boundaries.
+Records `event`, `expectation`, and `mechanism_evidence` separately with strict `published_at`, `source_captured_at`, and `available_at` cutoffs (`evidence.py`, `expectations.py`).
 
 </td>
 <td width="25%" valign="top">
 
 ### 2️⃣ Reason
 **Mechanism & Judgement Archive**
-Evaluates supporting/counter evidence and competing explanations, calls private asset/portfolio models, and commits judgements with `review_at` / `review_spec`.
+Evaluates supporting/counter evidence and competing explanations (`mechanisms.py`, `conflicts.py`), calls optional local models, and commits judgements with `review_at` / `review_spec`.
 
 </td>
 <td width="25%" valign="top">
 
 ### 3️⃣ Validate
 **Automated Maturity Checks**
-Verifies full-window returns or price thresholds automatically once market data matures; queues complex mechanism and policy claims with explicit evidence gaps.
+Verifies full-window returns or level thresholds once registered trading sessions mature (`review_cycle.py`); keeps `research`/`policy` judgements in `awaiting_evaluation` with explicit gaps.
 
 </td>
 <td width="25%" valign="top">
 
 ### 4️⃣ Evolve
-**Feedback & Dual Track Records**
-Every `discuss` call recalls historical refutations, errors, and new hypotheses into model context, while generating **Research** and **Live TWR Portfolio** reports.
+**Feedback & Dual Scorecards**
+Every `discuss` advances due checks first, recalls asset + global (`all`) refutations and hypotheses, and exports **Research** and **Live Portfolio TWR** scorecards (`performance.py`, `live_performance.py`).
 
 </td>
 </tr>
@@ -93,9 +148,37 @@ Every `discuss` call recalls historical refutations, errors, and new hypotheses 
 
 ---
 
+## 🧭 What QuantItera Is — and What It Is Not
+
+| **What QuantItera IS** | **What QuantItera IS NOT (Explicit Boundaries)** |
+| :--- | :--- |
+| ✅ An **immutable, file-backed research ledger** (`data/events/`) with staged atomic request processing (`inbox/` → `outbox/`). | ❌ **Not a trading execution or brokerage engine** — `execution_allowed` is hardcoded to `False` across every command, receipt, and provider output. |
+| ✅ A **lookahead-bias and source-boundary guard** enforcing point-in-time `available_at`, SHA-256 content hashes, and non-averaged prior comparisons. | ❌ **Not a point-in-time backtesting simulator or alpha generator** — `point_in_time_backtest_allowed` is `False` and `causal_status` never infers causality from price moves. |
+| ✅ A **knowledge supersession & maturity review orchestrator** linking prior expectations, scoped checks, and reusable review feedback. | ❌ **Not an exchange-calendar redistribution corpus** — finite source-derived schedule tables live in `quantitera_calendars/`, intentionally separated from the MIT engine and excluded from the XERJ reference subset (see [licenses/README.md](licenses/README.md)). |
+| ✅ A **conservative TWR & research scorecard generator** separating research verdicts from cash-flow-adjusted live account performance. | ❌ **Not a market-data scraper or GIPS compliance claim** — users supply `inputs/market.json` or a local `provider`; reports explicitly disclaim GIPS certification. |
+
+---
+
+## 🔎 Query QuantItera with AI Agents (XERJ Corpus Hub)
+
+QuantItera is indexed on the **[XERJ Corpus Hub (`wysking--quantitera`)](https://hub.xerj.org/corpus/wysking--quantitera)**. The Hub indexes the 5 public reference directories (`research_engine/`, `docs/`, `examples/`, `tests/`, `licenses/`) and intentionally excludes `quantitera_calendars/`.
+
+```sh
+# Conceptual architecture and invariant lookup
+xerj ask "How does QuantItera prevent lookahead bias and silent prior averaging?" --corpus wysking--quantitera
+
+# Exact symbol definition (--def) lookups on core Python contracts
+xerj ask --def visible_records --corpus wysking--quantitera
+xerj ask --def compare --corpus wysking--quantitera
+xerj ask --def build_knowledge_views --corpus wysking--quantitera
+xerj ask --def live_portfolio_performance --corpus wysking--quantitera
+```
+
+---
+
 ## 🤖 Dual-Track AI Integration (ChatGPT & Gemini Google-Native Bridge)
 
-QuantItera provides two production-tested AI integration routes, **complete with open-source bridge code and copy-ready prompts** (see **[Dual-Track AI Integration & Google-Native Bridge Guide (docs/ai-integration.en.md)](docs/ai-integration.en.md)**):
+QuantItera provides two production-tested AI integration routes with open-source bridge code and copy-ready prompts (see **[Dual-Track AI Integration & Google-Native Bridge Guide](docs/ai-integration.en.md)**):
 
 <table>
 <tr>
@@ -118,12 +201,11 @@ QuantItera provides two production-tested AI integration routes, **complete with
 **`Google Drive + Gmail` ⇄ `Google Apps Script` ⇄ `GitHub Actions`**
 
 - **Best For**: Gemini (Google AI Pro / Workspace) Skills (Gems) and Scheduled Tasks.
-- **Why We Recommend It**: **100% first-party Google connectors** — completely eliminates third-party remote MCP disconnections, 7-day OAuth expirations, and unattended scheduled task write failures!
+- **Why Recommended**: **First-party Google connectors** (`@Google Drive` + `@Gmail`) eliminate third-party remote MCP disconnections, OAuth expirations, and unattended scheduled-task write failures.
 - **How It Works**:
-  1. **Downlink Read-Only Mirrors**: Latest protocols, state, reports, and sync logs mirror into **4 fixed-ID Google Docs** (`Quant-1` ~ `Quant-4`) inside `QuantItera-Cloud/`, read instantly by Gemini via `@Google Drive`.
-  2. **Uplink Multi-Channel Delivery**: Gemini creates a `[QUANT-INBOX] <id>` draft via `@Gmail` (or drops JSON into Drive `Quant-Inbox`).
-  3. **5-Minute Offline Schema Validation & Sync**: Self-hosted **[google_bridge/Code.gs](google_bridge/Code.gs)** validates schemas every 5 minutes, blocks curly quotes or invalid fields, and pushes immutably to GitHub.
-- 👉 **[5-Min Deployment Guide & Gemini Skill Prompts](docs/ai-integration.en.md#%EF%B8%8F-route-b-gemini-google-native-bridge-google-drive--gmail--apps-script)** · **[View `Code.gs` Source](google_bridge/Code.gs)**
+  1. **Downlink Read-Only Mirrors**: Protocols, state, reports, and sync logs mirror into **4 fixed-ID Google Docs** (`Quant-1` ~ `Quant-4`) inside `QuantItera-Cloud/`.
+  2. **Uplink Delivery & Offline Validation**: Gemini creates `[QUANT-INBOX] <id>` drafts via `@Gmail` (or writes Drive `Quant-Inbox`), validated every 5 minutes by **[google_bridge/Code.gs](google_bridge/Code.gs)** before pushing to GitHub.
+- 👉 **[5-Min Deployment Guide & Gemini Prompts](docs/ai-integration.en.md#%EF%B8%8F-route-b-gemini-google-native-bridge-google-drive--gmail--apps-script)** · **[View `Code.gs`](google_bridge/Code.gs)**
 
 </td>
 </tr>
@@ -137,27 +219,28 @@ QuantItera provides two production-tested AI integration routes, **complete with
 <tr>
 <td width="50%" valign="top">
 
-### 📖 Core Guides & Reference
-- 📘 **[Full Technical Guide (Architecture & 10-Step Tutorial)](docs/overview.en.md)** · **[中文详版](docs/overview.md)**
+### 📖 Core Reference & Guides
+- 🧠 **[Agent & Architect Reference](docs/agent-reference.md)** · **[Invariants & Boundaries](docs/invariants-and-boundaries.md)** · **[Glossary](docs/glossary.md)**
+- 📘 **[Full Technical Guide (docs/overview.en.md)](docs/overview.en.md)** · **[中文详版](docs/overview.md)**
 - 🤖 **[Dual-Track AI & Google-Native Bridge Guide](docs/ai-integration.en.md)** · **[中文桥接指南](docs/ai-integration.md)**
 - 🚀 **[10-Step Getting Started Guide](docs/getting-started.md)** · **[Automated Refresh Guide](docs/automation.md)**
 - 🏗️ **[Architecture Guide](docs/architecture.md)** · **[Research Methodology](docs/research-method.md)**
 - 🔌 **[Private Model Interface (`provider`)](docs/providers.md)** · **[Performance Reporting Rules](docs/performance.md)**
-- 📦 **[v0.5.0 Release Notes](docs/release-v0.5.0.md)** · **[Changelog](CHANGELOG.md)** · **[Contributing](CONTRIBUTING.md)** · **[Provenance](docs/reuse.md)**
+- 📦 **[v0.5.0 Release Notes](docs/release-v0.5.0.md)** · **[Changelog](CHANGELOG.md)** · **[Contributing](CONTRIBUTING.md)** · **[Provenance & Hub Scope](docs/reuse.md)**
 
 </td>
 <td width="50%" valign="top">
 
-### 📊 Browse Real Engine Outputs Online
-Click to inspect the exact reports generated by `examples/`:
+### 📊 Synthetic Sample Outputs (`examples/`)
+Inspect real structured reports generated directly from `examples/` without installing:
 - 🔬 **[Closed-Loop Research Report (`research_report.md`)](examples/research/research_report.md)**
-  *Prior expectation surprise, supporting/counter evidence, maturity checks & next-round feedback*
+  *Prior expectation comparison, mechanism support/counter evidence, maturity checks & next-round feedback*
 - 🗂️ **[Structured Tutorial Summary (`summary.json`)](examples/research/summary.json)**
   *Model version tracking, `review_feedback`, and idempotency verification*
-- 🎯 **[Long-Term Research Track Record (`research_performance.md`)](examples/research/research_performance.md)**
+- 🎯 **[Research Track Record (`research_performance.md`)](examples/research/research_performance.md)**
   *Supported, refuted, and unscored review counts by asset, horizon, and model version*
 - 💹 **[Live Portfolio TWR Report (`live_portfolio_performance.md`)](examples/performance/live_portfolio_performance.md)**
-  *Cash-flow adjusted time-weighted return (TWR), fee handling, and benchmark comparison*
+  *Cash-flow-adjusted time-weighted return (TWR), embedded fee handling, and benchmark comparison*
 - 🌐 **[Optional Shareable Summary (`shareable/`)](examples/performance/shareable/live_portfolio_performance.md)**
 
 </td>
@@ -168,6 +251,6 @@ Click to inspect the exact reports generated by `examples/`:
 
 ---
 
-Released under the [MIT License](LICENSE) · **Discover. Reason. Validate. Evolve.**
+Original engine code & documentation released under the [MIT License](LICENSE) (see [NOTICE.md](NOTICE.md) and [licenses/README.md](licenses/README.md) for calendar provenance) · **Discover. Reason. Validate. Evolve.**
 
 </div>

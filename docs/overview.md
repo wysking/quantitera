@@ -206,6 +206,7 @@ QuantItera 采用 **「公开引擎 + 私有工作空间」** 分层架构：公
 
 | 主题 | 文档 | 说明 |
 | :--- | :--- | :--- |
+| 🤖 Agent 架构速查（EN） | [Agent Reference](agent-reference.md) · [Invariants](invariants-and-boundaries.md) · [Glossary](glossary.md) | 面向 AI Agent (`xerj ask --def`) 与架构师的英文模块索引、不变量清单与术语表 |
 | 🚀 入门上手 | [新用户使用指南](getting-started.md) | 从源码安装到搭建个人工作空间的 10 步完整教程 |
 | 🤖 AI 双轨接入 | [双轨 AI 接入与全谷歌原生桥接](ai-integration.md) · [Code.gs](../google_bridge/Code.gs) | ChatGPT (MCP) 与 Gemini (Drive/Gmail + Apps Script) 完整配置与源码 |
 | 🏗️ 架构设计 | [架构说明](architecture.md) | 核心模块职责划分与一条判断的完整生命周期 |

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+"""Decision normalization, asset-scoped supersession, and bounded knowledge views."""
 from __future__ import annotations
 
 from collections import defaultdict
@@ -13,6 +15,16 @@ VALID_STATUSES = {"active", "unresolved", "superseded", "expired", "archived"}
 VALID_HORIZONS = {"intraday", "short_term", "event_window", "cycle", "structural", "unspecified"}
 RECORD_KINDS = {"constraint", "baseline_plan", "execution_plan", "research", "workflow", "account_context", "unclassified"}
 SYSTEM_MARKERS = ("架构", "检索", "工作流", "workflow", "知识库", "schema_version", "latest.json", "data/events")
+__all__ = [
+    "VALID_STATUSES",
+    "VALID_HORIZONS",
+    "RECORD_KINDS",
+    "SYSTEM_MARKERS",
+    "infer_assets",
+    "infer_topics",
+    "normalize_decision",
+    "build_knowledge_views",
+]
 
 
 def _list(value: object, *, lowercase: bool = True) -> list[str]:
@@ -49,11 +61,13 @@ def _is_system_record(event: dict, text: str) -> bool:
 
 
 def infer_assets(event: dict) -> list[str]:
+    """Return explicitly declared lowercase subject identifiers, defaulting to ``['all']``."""
     # Subjects are explicitly supplied by each workspace, never inferred from holdings.
     return _list(event.get("assets")) or [str(event.get("asset") or "all").strip().lower()]
 
 
 def infer_topics(event: dict) -> list[str]:
+    """Return explicit topics/tags or infer conservative fallback topic labels from event text."""
     explicit = _list(event.get("topics") or event.get("tags"))
     if explicit:
         return explicit
@@ -79,6 +93,7 @@ def infer_topics(event: dict) -> list[str]:
 
 
 def normalize_decision(event: dict) -> dict:
+    """Normalize a raw ``discussion_decision`` ledger event to schema version 3."""
     note = str(event.get("note") or "").strip()
     recorded = str(event.get("recorded_at") or "")
     result = {
@@ -126,6 +141,16 @@ def normalize_decision(event: dict) -> dict:
 
 
 def build_knowledge_views(root: Path, all_events: Iterable[dict], generated_at: str) -> dict:
+    """Materialize bounded JSON knowledge views, review queue, and feedback from events.
+
+    Applies ``knowledge_annotation`` updates, resolves asset-scoped
+    ``supersedes`` links (marking a decision ``superseded`` only when all of its
+    ``assets`` are covered), writes per-decision full records to
+    ``exports/knowledge/<id>.json``, builds the compact ``retrieval_index.json``
+    (280-char summaries), caps ``current_state.json`` per asset at 20 active
+    decisions with ``overflow_path``, schedules ``review_queue.json``, and
+    injects ``review_feedback`` per asset.
+    """
     all_events = list(all_events)
     decisions = [normalize_decision(e) for e in all_events if e.get("type") == "discussion_decision"]
     event_ids = {item["id"] for item in decisions}

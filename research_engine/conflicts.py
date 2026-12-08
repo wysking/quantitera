@@ -1,12 +1,47 @@
-"""Data first, horizons second, mechanisms last. Never adds a directional score."""
+# SPDX-License-Identifier: MIT
+"""Diagnostic conflict ordering over facts, horizons, mechanisms, and expectations.
+
+Enforces strict precedence without generating directional scores, source-count
+votes, or causal claims.
+"""
+from __future__ import annotations
 
 from research_engine.market_data import digest
 from research_engine.expectations import SOURCE_CONFLICTS
 
 VERSION = "gold-shadow-conflict-v2"
+__all__ = ["VERSION", "diagnose"]
 
 
-def diagnose(facts, mechanisms, technical, expectations, errors):
+def diagnose(
+    facts: list[dict],
+    mechanisms: list[dict],
+    technical: dict,
+    expectations: dict,
+    errors: list[str],
+) -> dict:
+    """Diagnose evidence, horizon, mechanism, and expectation conflicts.
+
+    Evaluates inputs in deterministic priority order: ``data_conflict`` ->
+    ``horizon_mismatch`` -> ``mechanism_disagreement`` ->
+    ``prior_expectation_consistency_hypothesis`` -> ``unresolved`` ->
+    ``no_observed_direction_conflict``. Never reuses price as expectation or
+    emits directional scores or independent vote counts.
+
+    Args:
+        facts: Visible evidence records annotated with ``evidence_id``.
+        mechanisms: Generated mechanism cards from ``mechanism_cards``.
+        technical: Technical status/direction summary dict.
+        expectations: Output dictionary from ``expectations.compare``.
+        errors: Upstream data or schema error descriptions.
+
+    Returns:
+        Conflict diagnosis dictionary with ``status``, ordered ``labels``,
+        ``duplicate_fact_groups``, ``source_conflicts``, ``missing_evidence``,
+        and explicit non-scoring guards (``independent_votes=None``,
+        ``price_reused_as_expectation=False``, ``causal_effect=None``,
+        ``direction_score=None``).
+    """
     grouped = {}
     for fact in facts:
         grouped.setdefault(fact["fact_id"], []).append(fact)

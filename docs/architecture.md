@@ -1,5 +1,7 @@
 # 结构与研究循环
 
+> English technical references for AI agents & architects: [Agent Reference](agent-reference.md) · [Invariants & Boundaries](invariants-and-boundaries.md) · [Glossary](glossary.md)
+
 QuantItera 是本地 Python 包和文件工作空间。文件、请求、模型调用和串行定时流程已能完成循环，无需服务端、数据库或消息总线。
 
 ```mermaid
