@@ -41,8 +41,17 @@ exports/research_performance.json / .md 和 live_portfolio_performance.json / .m
 
 方法参考 [CFA Institute / GIPS Asset Owner Handbook](https://www.gipsstandards.org/standards/gips-standards-for-asset-owners/gips-standards-handbook-for-asset-owners/) 对外部资金流、估值、交易成本及不足一年不年化的说明。本工具采用保守的资料要求，**不声称符合或通过 GIPS 认证**。
 
+## 双层口径分离：严格指标与已观测概览
+
+`live_portfolio_performance` 将结果明确分为两层，互不替代：
+
+- **严格层（`metrics`）**：维持完整门禁，任何快照、资金流完整性、费用完整性、`complete_account`、日终时点或日历连续性未满足时，对应严格指标仍保持 `None`（不插值、不推算、不补零）。
+- **已观测概览层（`observed_summary`）**：只要存在已成功换算基准币种的有效估值快照，即在独立字段中如实汇总期初/期末市值、账户余额原始变动（含资金进出，非投资收益率）、`(start, end]` 内格式合法的已记录外部资金流及完整性标记；当外部资金流完整但费用口径未确认完整时给出未扣账外费用毛收益（`gross_of_unverified_outside_fees`）；当已算出资金流调整后收益曲线但日历不连续时给出仅基于已观测快照点的 TWR 与最大回撤（`observed_snapshots_only`）；当快照附带 `known_holding_pnl` 时进一步计算 `cost_basis_inference`（`inferred_from_holding_pnl_cost_basis`），由市值与持仓盈亏反推隐含成本及变动，以剥离未登记资金进出并估算区间净收益、TWR 与快照回撤；并附带结构化 `readiness_checklist` 指出具体缺失的严格门禁项。
+
+私人完整报告（`exports/live_portfolio_performance.md`）优先展示已观测账户概览，再展示严格口径绩效指标（有有效快照时缺失项标注为「待补齐」）与严格口径就绪清单。
+
 ## 可选分享
 
-config/performance.json 的 sharing.research / sharing.live 默认 false，topics 是主动选择的研究主题文字。exports/shareable/ 中仍只是在私人工作空间生成的文件，没有发布操作。公开摘要按字段白名单生成：研究总数/进度，或经选择的组合收益百分比、风险指标及期间；不含资产金额、持仓、交易、原文、来源路径、模型参数或候选定义。未选择分享时，连账户观察期间也不输出。
+config/performance.json 的 sharing.research / sharing.live 默认 false，topics 是主动选择的研究主题文字。exports/shareable/ 中仍只是在私人工作空间生成的文件，没有发布操作。公开摘要按字段白名单生成：研究总数/进度，或经选择的组合收益百分比、风险指标及期间；不含 `observed_summary`、`readiness_checklist`、资产金额、持仓、交易、原文、来源路径、模型参数或候选定义。未选择分享时，连账户观察期间也不输出。
 
 公开示例位于 [examples/performance](../examples/performance/README.md)，全部明确标记合成示例，不能用作真实成绩。

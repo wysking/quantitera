@@ -8,7 +8,7 @@ from statistics import stdev
 import pytest
 
 from research_engine.live_performance import live_portfolio_performance
-from research_engine.performance import export, research_performance, shareable
+from research_engine.performance import export, render, research_performance, shareable
 from research_engine.__main__ import initialize, main
 from research_engine.workspace import read_json, write_json
 
@@ -243,3 +243,128 @@ def test_unfinished_today_close_and_future_fx_are_not_used_as_real_results():
     assert len(report["asset_value_history"]) == 2
     data["valuations"][-1].update(currency="USD", fx={"rate": 7, "base_currency": "CNY", "date": "2026-01-04", "source_refs": ["synthetic:future-fx"]})
     assert value(live_portfolio_performance(data, CLOCK), "time_weighted_return") is None
+
+
+def test_observed_summary_provides_snapshot_drawdown_for_irregular_snapshots():
+    data = account((1000, 1200, 960))
+    for row, day in zip(data["valuations"], ("2026-01-01", "2026-01-03", "2026-01-06")):
+        row["date"] = day
+    data["coverage"].update(start="2026-01-01", end="2026-01-06")
+    report = live_portfolio_performance(data, CLOCK)
+    assert value(report, "time_weighted_return") == pytest.approx(-.04)
+    assert value(report, "max_drawdown") is None
+    obs = report["observed_summary"]
+    assert obs["observed_snapshot_twr"] == {"value": pytest.approx(-.04), "observations": 3, "basis": "observed_snapshots_only"}
+    assert obs["observed_snapshot_max_drawdown"] == {"value": pytest.approx(-.2), "observations": 3, "basis": "observed_snapshots_only"}
+    checklist = {item["key"]: item for item in obs["readiness_checklist"]}
+    assert checklist["valuation_calendar"]["ok"] is False and "3" in checklist["valuation_calendar"]["detail"]
+    md = render("live_portfolio_performance", {**report, "generated_at": CLOCK.isoformat()})
+    assert "## 已观测账户概览（非严格口径）" in md
+    assert "已观测快照最大回撤" in md and "-20.00%" in md and "observed_snapshots_only" in md
+
+
+def test_observed_summary_provides_gross_profit_when_costs_incomplete():
+    data = account((1000, 1600, 1400))
+    data["cash_flows"] = [flow("2026-01-02", 500), flow("2026-01-03", 200, "withdrawal")]
+    data["coverage"]["costs_complete"] = False
+    report = live_portfolio_performance(data, CLOCK)
+    assert value(report, "cumulative_profit") is None
+    assert value(report, "net_external_flows") == pytest.approx(300)
+    obs = report["observed_summary"]
+    assert obs["observed_gross_profit"] == {"value": pytest.approx(100.0), "currency": "CNY",
+                                           "basis": "gross_of_unverified_outside_fees"}
+    checklist = {item["key"]: item for item in obs["readiness_checklist"]}
+    assert checklist["costs_complete"]["ok"] is False
+    md = render("live_portfolio_performance", {**report, "generated_at": CLOCK.isoformat()})
+    assert "未扣账外费用毛收益" in md and "+100.00 CNY" in md and "gross_of_unverified_outside_fees" in md
+
+
+def test_sparse_account_without_flow_or_complete_account_flags_populates_observed_summary_and_checklist():
+    data = {
+        "base_currency": "CNY",
+        "valuations": [
+            {"date": "2026-01-01", "value": 1000, "currency": "CNY", "source_refs": ["synthetic:sparse"]},
+            {"date": "2026-01-03", "value": 1350, "currency": "CNY", "source_refs": ["synthetic:sparse"]},
+            {"date": "2026-01-06", "value": 1290, "currency": "CNY", "source_refs": ["synthetic:sparse"]},
+        ],
+        "cash_flows": [{"date": "2026-01-02", "value": 250, "currency": "CNY", "kind": "deposit"}],
+        "coverage": {"external_flows_complete": False},
+        "valuation_calendar": "calendar_day",
+    }
+    report = live_portfolio_performance(data, CLOCK)
+    assert all(m["value"] is None for m in report["metrics"].values())
+    obs = report["observed_summary"]
+    assert obs["snapshot_count"] == 3
+    assert obs["period"] == {"start": "2026-01-01", "end": "2026-01-06", "calendar_days": 5}
+    assert obs["opening_value"] == 1000.0 and obs["closing_value"] == 1290.0
+    assert obs["raw_value_change"] == pytest.approx(290.0)
+    assert obs["raw_value_change_pct"] == pytest.approx(0.29)
+    assert obs["raw_value_change_basis"] == "raw_balance_change_including_external_flows_not_investment_return"
+    assert obs["recorded_external_flows"] == {
+        "deposits": 250.0, "withdrawals": 0.0, "external_distributions": 0.0,
+        "net_external_flows": 250.0, "record_count": 1, "currency": "CNY", "coverage_complete": False,
+    }
+    assert obs["observed_gross_profit"] is None
+    checklist = {item["key"]: item for item in obs["readiness_checklist"]}
+    assert checklist["valid_snapshots"]["ok"] is True
+    for blocker in ("complete_account", "end_of_day_timing", "external_flows_complete", "costs_complete", "valuation_calendar", "risk_free_rate"):
+        assert checklist[blocker]["ok"] is False
+    md = render("live_portfolio_performance", {**report, "generated_at": CLOCK.isoformat()})
+    assert "## 已观测账户概览（非严格口径）" in md
+    assert "## 严格口径绩效指标" in md
+    assert "## 严格口径就绪清单" in md
+    assert "| 待补齐 |" in md and "| 缺数据 |" not in md
+
+    blank = live_portfolio_performance({"base_currency": "CNY", "valuations": []}, CLOCK)
+    assert blank["observed_summary"]["snapshot_count"] == 0
+    assert blank["observed_summary"]["opening_value"] is None
+    assert blank["observed_summary"]["observed_gross_profit"] is None
+    blank_md = render("live_portfolio_performance", {**blank, "generated_at": CLOCK.isoformat()})
+    assert "## 已观测账户概览（非严格口径）" not in blank_md and "| 缺数据 |" in blank_md
+
+
+def test_shareable_never_leaks_observed_summary_or_readiness_checklist():
+    data = account((12345.67, 13456.78))
+    data["valuations"][1]["date"] = "2026-01-03"
+    data["cash_flows"] = [flow("2026-01-03", 7777)]
+    data["coverage"]["costs_complete"] = False
+    report = {**live_portfolio_performance(data, CLOCK), "generated_at": CLOCK.isoformat()}
+    report["observed_summary"]["private_note"] = "CANARY-8888-DO-NOT-SHARE"
+    shared = shareable("live_portfolio_performance", report, {"live": True})
+    assert "observed_summary" not in shared and "readiness_checklist" not in shared
+    shared_text = json.dumps(shared, ensure_ascii=False)
+    shared_md = render("live_portfolio_performance", shared)
+    for forbidden in ("12345", "13456", "7777", "8888", "observed_gross_profit", "readiness_checklist", "已观测账户概览", "严格口径就绪清单"):
+        assert forbidden not in shared_text and forbidden not in shared_md
+
+
+def test_observed_summary_infers_cost_basis_flows_and_twr_from_holding_pnl():
+    data = {
+        "base_currency": "CNY",
+        "valuations": [
+            {"date": "2026-01-01", "value": 10000.0, "currency": "CNY", "known_holding_pnl": 0.0, "source_refs": ["synthetic:snap"]},
+            {"date": "2026-01-05", "value": 7800.0, "currency": "CNY", "known_holding_pnl": -200.0, "source_refs": ["synthetic:snap"]},
+            {"date": "2026-01-10", "value": 8190.0, "currency": "CNY", "known_holding_pnl": 190.0, "source_refs": ["synthetic:snap"]},
+        ],
+        "coverage": {"external_flows_complete": False, "costs_complete": False},
+    }
+    report = {**live_portfolio_performance(data, CLOCK), "generated_at": CLOCK.isoformat()}
+    assert all(m["value"] is None for m in report["metrics"].values())
+    inf = report["observed_summary"]["cost_basis_inference"]
+    assert inf is not None
+    assert inf["basis"] == "inferred_from_holding_pnl_cost_basis"
+    assert inf["opening_implied_cost"] == pytest.approx(10000.0)
+    assert inf["closing_implied_cost"] == pytest.approx(8000.0)
+    assert inf["inferred_net_flows_and_realized"] == pytest.approx(-2000.0)
+    assert inf["inferred_period_pnl"] == pytest.approx(190.0)
+    assert inf["inferred_twr"] == pytest.approx((1.0 - 200.0 / 10000.0) * (1.0 + 390.0 / 7800.0) - 1.0)
+    assert inf["inferred_max_drawdown"] == pytest.approx(-0.02)
+    assert inf["inferred_annualized_volatility"] == pytest.approx(stdev([-0.02, 0.05]) * sqrt(365.0 / 4.5))
+    md = render("live_portfolio_performance", report)
+    assert "智能推算区间收益率（TWR）" in md and "推算净资金流（含已实现盈亏）" in md
+    assert "智能推算年化波动" in md
+    assert "2.90%" in md and "-2.00%" in md
+    shared = shareable("live_portfolio_performance", report, {"live": True})
+    shared_text = json.dumps(shared, ensure_ascii=False)
+    for forbidden in ("8190", "2000", "2.90%", "cost_basis_inference", "智能推算年化波动"):
+        assert forbidden not in shared_text and forbidden not in render("live_portfolio_performance", shared)

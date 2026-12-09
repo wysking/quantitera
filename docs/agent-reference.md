@@ -37,7 +37,7 @@ All 17 public Python modules reside in `research_engine/`. Every non-shim module
 | [`research_engine/calendar.py`](../research_engine/calendar.py) | MIT compatibility forwarder to `quantitera_calendars` | Compatibility shim (`*` re-export; no `__all__`) | [`tests/test_reviews_reused.py`](../tests/test_reviews_reused.py) |
 | [`research_engine/integration.py`](../research_engine/integration.py) | Explicit `module:function` private provider interface | `call`, `history`, `optional`, `research_context`, `feedback_revision`, `export`, `model`, `portfolio` | [`tests/test_workspace_provider.py`](../tests/test_workspace_provider.py) |
 | [`research_engine/performance.py`](../research_engine/performance.py) | Research track record, exports, and allowlisted `shareable` | `research_performance`, `export`, `shareable`, `render` | [`tests/test_performance.py`](../tests/test_performance.py), [`tests/test_release_tutorial.py`](../tests/test_release_tutorial.py) |
-| [`research_engine/live_performance.py`](../research_engine/live_performance.py) | Cash-flow-adjusted TWR, risk metrics, and trade links | `METRICS`, `number`, `money`, `live_portfolio_performance` | [`tests/test_performance.py`](../tests/test_performance.py) |
+| [`research_engine/live_performance.py`](../research_engine/live_performance.py) | Cash-flow-adjusted TWR, strict risk metrics, private `observed_summary` + `readiness_checklist`, and trade links | `METRICS`, `number`, `money`, `live_portfolio_performance` | [`tests/test_performance.py`](../tests/test_performance.py) |
 
 ---
 

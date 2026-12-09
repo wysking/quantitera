@@ -256,6 +256,16 @@ REASONS = {
     "complete_daily_net_returns_and_risk_free_required": "缺日度真实净收益与同币种、同期间无风险利率",
 }
 
+CHECKLIST_LABELS = {
+    "valid_snapshots": "有效估值快照",
+    "complete_account": "完整账户声明",
+    "end_of_day_timing": "日终估值时点",
+    "external_flows_complete": "外部资金流完整性",
+    "costs_complete": "费用口径完整性",
+    "valuation_calendar": "估值日历连续性",
+    "risk_free_rate": "无风险利率覆盖",
+}
+
 
 def _pct(value):
     return "—" if value is None else f"{value*100:.2f}%"
@@ -326,18 +336,74 @@ def render(name: str, report: dict) -> str:
             lines += ["", f"已复用冻结代理窗口：{report['frozen_proxy_windows']} 个；不视为相互独立的预测样本。"]
         lines += ["", "目前尚不能证明研究方法的预测能力随迭代改善。这里可以观察记录完整度和复盘进展；严谨改善结论仍缺可比资产、期限、基准、独立样本与不确定性评审。", ""]
     else:
-        lines += ["本报告只使用实际账户记录。持仓盈亏、历史回测、模型模拟和市场代理收益均不代替累计真实投资收益。", "",
-            "| 指标 | 结果 | 口径或缺失资料 |", "| --- | ---: | --- |"]
+        is_private = not report.get("audience")
+        obs = report.get("observed_summary") if is_private else None
+        has_obs = bool(obs and obs.get("snapshot_count", 0) > 0)
+        lines += ["本报告只使用实际账户记录。持仓盈亏、历史回测、模型模拟和市场代理收益均不代替累计真实投资收益。", ""]
+        if has_obs:
+            obs_period = obs["period"]
+            ccy = obs.get("base_currency") or ""
+            suffix = f" {ccy}" if ccy else ""
+            span_text = f"{obs_period['start']} 至 {obs_period['end']}（自然日跨度 {obs_period['calendar_days']} 天）"
+            lines += ["## 已观测账户概览（非严格口径）", "",
+                "| 观测项目 | 数值 | 口径说明 |", "| --- | ---: | --- |",
+                f"| 统计区间与有效快照 | {obs['snapshot_count']} 条 | {_cell(span_text)} |"]
+            if obs["snapshot_count"] == 1:
+                lines.append(f"| 已记录最新市值 | {obs['closing_value']:.2f}{suffix} | 仅 1 条有效快照（{obs_period['end']}） |")
+            else:
+                lines.append(f"| 期初 / 期末市值 | {obs['opening_value']:.2f} → {obs['closing_value']:.2f}{suffix} | {obs_period['start']} 至 {obs_period['end']} 已换算为基准币种 |")
+            if obs.get("raw_value_change") is not None:
+                pct_note = f"（{_pct(obs['raw_value_change_pct'])}）" if obs.get("raw_value_change_pct") is not None else ""
+                lines.append(f"| 账户余额原始变动 | {obs['raw_value_change']:+.2f}{suffix}{pct_note} | 含资金进出，非投资收益率 |")
+            flows = obs["recorded_external_flows"]
+            flow_ccy = f" {flows['currency']}" if flows.get("currency") else ""
+            cov_text = "已声明完整" if flows.get("coverage_complete") else "覆盖未确认完整"
+            flow_detail = (f"入金 {flows['deposits']:.2f} / 出金 {flows['withdrawals']:.2f} / 外部派息 {flows['external_distributions']:.2f}，"
+                           f"共 {flows['record_count']} 条（{cov_text}）")
+            lines.append(f"| 已记录外部净资金流 | {flows['net_external_flows']:+.2f}{flow_ccy} | {_cell(flow_detail)} |")
+            if obs.get("observed_gross_profit") is not None:
+                gp = obs["observed_gross_profit"]
+                gp_ccy = f" {gp['currency']}" if gp.get("currency") else ""
+                lines.append(f"| 未扣账外费用毛收益 | {gp['value']:+.2f}{gp_ccy} | 未确认账外费用完整（gross_of_unverified_outside_fees），非严格净收益 |")
+            if obs.get("observed_snapshot_twr") is not None:
+                twr = obs["observed_snapshot_twr"]
+                lines.append(f"| 已观测快照区间 TWR | {_pct(twr['value'])} | 基于 {twr['observations']} 个已观测快照点几何链接 |")
+            if obs.get("observed_snapshot_max_drawdown") is not None:
+                dd = obs["observed_snapshot_max_drawdown"]
+                lines.append(f"| 已观测快照最大回撤 | {_pct(dd['value'])} | 仅基于 {dd['observations']} 个已观测快照点（observed_snapshots_only），非连续日度回撤 |")
+            if obs.get("cost_basis_inference") is not None:
+                inf = obs["cost_basis_inference"]
+                inf_ccy = f" {inf['currency']}" if inf.get("currency") else ""
+                lines.append(f"| 期末推算总成本（含现金） | {inf['closing_implied_cost']:.2f}{inf_ccy} | 由期末市值减去已知持仓盈亏反推（现金按面值计成本） |")
+                lines.append(f"| 期末持仓累计盈亏 | {inf['closing_holding_pnl']:+.2f}{inf_ccy}（{_pct(inf['closing_holding_return_pct'])}） | 按最新持仓快照核算的累计持仓盈亏及占比 |")
+                lines.append(f"| 推算净资金流（含已实现盈亏） | {inf['inferred_net_flows_and_realized']:+.2f}{inf_ccy} | 由期初期末推算成本变动自动剥离（解释余额变动与持仓盈亏差异） |")
+                lines.append(f"| 智能推算区间净收益 | {inf['inferred_period_pnl']:+.2f}{inf_ccy} | 区间持仓盈亏变动（已剥离推算资金流/生活费提取影响） |")
+                if inf.get("inferred_twr") is not None:
+                    lines.append(f"| 智能推算区间收益率（TWR） | {_pct(inf['inferred_twr'])} | 基于 {inf['observations']} 个快照按推算成本变动剥离资金流后几何链接 |")
+                if inf.get("inferred_max_drawdown") is not None:
+                    lines.append(f"| 智能推算快照最大回撤 | {_pct(inf['inferred_max_drawdown'])} | 基于 {inf['observations']} 个推算净值快照点（非连续日度回撤） |")
+                if inf.get("inferred_annualized_volatility") is not None:
+                    lines.append(f"| 智能推算年化波动 | {_pct(inf['inferred_annualized_volatility'])} | 按 {inf['observations']} 个快照平均间隔折算（非连续日度波动） |")
+            lines += ["", "以上为已成功记录并换算基准币种的真实观测汇总；余额变动、未核验费用毛收益及非连续快照回撤不能替代下方严格净收益与连续日度风险指标。", ""]
+        if is_private:
+            lines += ["## 严格口径绩效指标", ""]
+        lines += ["| 指标 | 结果 | 口径或缺失资料 |", "| --- | ---: | --- |"]
         labels = {"investment_principal": "期初已记录投入本金", "net_external_flows": "统计期间净外部资金流",
             "cumulative_profit": "统计期间累计投资收益额", "time_weighted_return": "组合时间加权收益率", "annualized_return": "年化收益率",
             "max_drawdown": "最大回撤（日终）", "annualized_volatility": "收益波动（年化估计）", "sharpe_ratio": "夏普比率"}
+        missing_label = "待补齐" if (is_private and has_obs) else "缺数据"
         for key, item in report["metrics"].items():
             value = item["value"]
-            shown = "缺数据" if value is None else (_pct(value) if key in {"time_weighted_return", "annualized_return", "max_drawdown", "annualized_volatility"} else f"{value:.2f}")
+            shown = missing_label if value is None else (_pct(value) if key in {"time_weighted_return", "annualized_return", "max_drawdown", "annualized_volatility"} else f"{value:.2f}")
             reason = REASONS.get(item.get("reason"), "来源资料不足或口径不一致") if value is None else item.get("meaning", "按所列账户、期间与费用口径计算")
             if value is not None and key in {"annualized_volatility", "sharpe_ratio"}:
                 reason = f"样本 {item['observations']} 个日收益；年化频次 {item['periods_per_year']}；短样本不证明长期能力"
             lines.append(f"| {labels[key]} | {shown} | {_cell(reason)} |")
+        if is_private and obs and obs.get("readiness_checklist"):
+            lines += ["", "## 严格口径就绪清单", "", "| 严格门禁项 | 状态 | 当前说明 |", "| --- | --- | --- |"]
+            for item in obs["readiness_checklist"]:
+                status_text = "已满足" if item["ok"] else "待补齐"
+                lines.append(f"| {CHECKLIST_LABELS.get(item['key'], _cell(item['key']))} | {status_text} | {_cell(item['detail'])} |")
         if "asset_value_history" in report:
             lines += ["", "## 已登记账户资产历史", "", "| 快照日期 | 资产市值（基准币种） |", "| --- | ---: |"]
             for row in report["asset_value_history"]:
