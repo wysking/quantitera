@@ -90,8 +90,9 @@ def save_decision(root: Path, inputs: dict, clock: datetime) -> dict:
     for field, choices, default in (("status", VALID_STATUSES, "active"),
                                    ("horizon", VALID_HORIZONS, "unspecified"),
                                    ("record_kind", RECORD_KINDS, "unclassified")):
-        if inputs.get(field, default) not in choices:
-            raise ValueError(f"讨论{field}无效")
+        actual = inputs.get(field, default)
+        if actual not in choices:
+            raise ValueError(f"讨论{field}无效（收到：{actual!r}；合法值：{sorted(choices)}）")
     for field in ("assets", "subjects", "topics", "aliases", "supersedes", "related_ids", "source_refs"):
         _list(inputs.get(field))
     asset = inputs.get("asset", "all")
@@ -157,7 +158,7 @@ def record_review(root: Path, inputs: dict, clock: datetime) -> dict:
     (preventing premature or duplicate closure), preserves original decision
     metadata, and enforces ``evidence_gaps`` when ``status='awaiting_evaluation'``.
     """
-    from research_engine.review_cycle import parse_result, review_metadata
+    from research_engine.review_cycle import VALID_VERDICTS, parse_result, review_metadata
     key = identifier(inputs.get("reference", ""))
     review_id = str(inputs.get("review_id", ""))
     if not re.fullmatch(r"[A-Za-z0-9_-]{3,200}", review_id):
@@ -168,6 +169,9 @@ def record_review(root: Path, inputs: dict, clock: datetime) -> dict:
     status = inputs.get("status", "reviewed")
     if status not in {"reviewed", "awaiting_evaluation"}:
         raise ValueError("复盘状态须为reviewed或awaiting_evaluation")
+    verdict_raw = str(inputs.get("verdict") or "").strip()
+    if verdict_raw and verdict_raw not in VALID_VERDICTS:
+        raise ValueError(f"复盘verdict无效（收到：{verdict_raw!r}；合法值：{sorted(VALID_VERDICTS)}）")
     learning = parse_result(inputs.get("review_result"))
     if status == "awaiting_evaluation" and (not learning or not learning["evidence_gaps"]):
         raise ValueError("待评价复盘必须列明evidence_gaps")
@@ -176,8 +180,16 @@ def record_review(root: Path, inputs: dict, clock: datetime) -> dict:
              "source_refs": evidence_refs(inputs.get("source_refs", "")),
              "note": str(inputs.get("note", ""))[:4000], "status": status,
              "execution_status": "not_inferred"}
+    if verdict_raw:
+        event["verdict"] = verdict_raw
     if learning is not None:
         event["learning"] = learning
+    l2_raw = inputs.get("l2_attribution_notes")
+    if l2_raw:
+        parsed_l2 = json.loads(l2_raw) if isinstance(l2_raw, str) else l2_raw
+        if not isinstance(parsed_l2, list) or any(not isinstance(x, str) or not x.strip() for x in parsed_l2):
+            raise ValueError("l2_attribution_notes须为字符串数组")
+        event["l2_attribution_notes"] = parsed_l2
     previous = read_json(root / "data/events" / f"{key}.json")
     if previous:
         candidates = factor_candidates(root, inputs, clock, previous)

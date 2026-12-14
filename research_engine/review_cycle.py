@@ -14,9 +14,11 @@ from research_engine.identity import require_identity
 
 LEARNING_FIELDS = ("supported", "refuted", "errors", "evidence_gaps", "mechanisms", "next_hypotheses", "competing_explanations")
 KINDS = {"market", "research", "policy"}
+VALID_VERDICTS = {"supported", "refuted", "mixed", "disciplined_hold", "policy_confirmed", "inconclusive"}
 __all__ = [
     "LEARNING_FIELDS",
     "KINDS",
+    "VALID_VERDICTS",
     "parse_spec",
     "parse_result",
     "original_for",
@@ -175,9 +177,24 @@ def assess(root: Path, task: dict, bundle: dict, clock: datetime) -> dict:
     if not isinstance(research_evidence, dict):
         raise ValueError("review_evidence must return a mapping")
     learning = {field: list(spec.get(field, [])) for field in LEARNING_FIELDS}
+    l2_attribution_notes: list[str] = []
+    # L1/L2 拆解：机构级/机制级缺口归入可选 L2 归因备注，不阻塞 L1 结案；
+    # 仅保留真正阻塞客观核验的窗口缺失类 gap。
+    raw_l2 = list(research_evidence.get("l2_attribution_notes") or [])
+    raw_gaps = _strings(research_evidence.get("evidence_gaps", []), "evidence_gaps")
+    if raw_l2:
+        l2_attribution_notes.extend(_strings(raw_l2, "l2_attribution_notes"))
+    blocking_gaps = []
+    for gap in raw_gaps:
+        if gap.startswith("原到期窗口尚无可复用的冻结成熟结果"):
+            blocking_gaps.append(gap)
+        else:
+            l2_attribution_notes.append(gap)
+    l2_attribution_notes = list(dict.fromkeys(l2_attribution_notes))
     if spec["kind"] != "market":
-        for field in ("evidence_gaps", "mechanisms", "competing_explanations"):
+        for field in ("mechanisms", "competing_explanations"):
             learning[field].extend(_strings(research_evidence.get(field, []), field))
+        learning["evidence_gaps"].extend(blocking_gaps)
     if not original:
         learning["evidence_gaps"].append("找不到原始判断，不能完成验证。")
     checks = [compare(check, bundle, clock) for check in spec.get("checks", [])]
@@ -196,24 +213,36 @@ def assess(root: Path, task: dict, bundle: dict, clock: datetime) -> dict:
         for milestone in spec.get("milestones", []):
             reached = date.fromisoformat(milestone["date"]) <= clock.astimezone(ZoneInfo("Asia/Shanghai")).date()
             policy_checks.append({**milestone, "status": "review_window_reached" if reached else "future_window"})
-        learning["evidence_gaps"].append("政策检查不使用价格涨跌打分；未确认交易及用户当前意愿不能推断。")
-    if spec["kind"] != "market" and not learning["evidence_gaps"]:
-        learning["evidence_gaps"].append("机制、政策与竞争解释须由ChatGPT逐项评价，不能由价格相关性关闭。")
-    complete = bool(original and checks and spec["kind"] == "market" and not learning["evidence_gaps"])
+        if not checks:
+            learning["evidence_gaps"].append("政策检查不使用价格涨跌打分；未确认交易及用户当前意愿不能推断。")
+    # L1 客观硬核验：只要有原始记录与结构化 checks 且全部观测完备，即强制结案，
+    # 不再被 L2 机构级归因备注阻塞。
+    l1_complete = bool(original and checks and not learning["evidence_gaps"])
+    if not l1_complete and spec["kind"] != "market" and not learning["evidence_gaps"]:
+        learning["evidence_gaps"].append("原记录无结构化价格条件，须人工确认方向或归为 disciplined_hold / policy_confirmed。")
+    complete = l1_complete
     verdict = ("supported" if all(c["condition_met"] for c in checks) else
                "refuted" if all(not c["condition_met"] for c in checks) else "mixed") if complete else "not_evaluated"
+    l1_result = {
+        "status": "evaluated" if complete else ("missing_check_data" if checks else "no_structured_checks"),
+        "verdict": verdict,
+        "checks_total": len(checks),
+        "checks_met": sum(1 for c in checks if c.get("status") == "observed" and c.get("condition_met")),
+        "checks_unmet": sum(1 for c in checks if c.get("status") == "observed" and not c.get("condition_met")),
+    }
     if complete and verdict in {"refuted", "mixed"}:
         learning["errors"].extend(learning["refuted"])
         learning["next_hypotheses"].append("用新记录和新的未来窗口检验修订解释；本窗口不重复作为独立样本。")
     status = "reviewed" if complete else "awaiting_evaluation"
-    conclusion = (f"已完成登记的客观条件对照：{verdict}。" if complete else
-                  "已整理可程序化证据，整体判断仍待评价；请按原条件核对缺口与竞争解释。")
+    conclusion = (f"已完成 L1 客观条件核验：{verdict}（L2 归因备注不阻塞结案）。" if complete else
+                  "已整理可程序化证据，整体判断仍待评价；请按原条件核对或归类结案。")
     refs = list(dict.fromkeys([*meta["original_source_refs"], *research_evidence.get("source_refs", []), *([spec_source] if spec_source.startswith("config/") else []),
                               *[c[k] for c in checks for k in ("input_path", "source_url") if c.get(k)],
                               *([bundle["record_path"]] if macro.get("series") and bundle.get("record_path") else []),
                               *[v["source_url"] for v in macro.get("series", {}).values() if v.get("source_url")]]))
     return {**meta, "review_kind": spec["kind"], "review_spec": spec, "spec_source": spec_source,
             "checks": checks, "policy_checks": policy_checks, "macro_context": macro, "research_evidence": research_evidence, "learning": learning,
+            "l1_result": l1_result, "l2_attribution_notes": l2_attribution_notes,
             "facts": json.dumps({"checks": checks, "policy_checks": policy_checks, "macro_context": macro,
                                  "research_evidence_available": bool(research_evidence)}, ensure_ascii=False, sort_keys=True),
             "conclusion": conclusion, "source_refs": refs, "status": status, "verdict": verdict,
@@ -231,25 +260,39 @@ def advance_reviews(root: Path, clock: datetime, bundle: dict | None = None) -> 
     queue = context(root, clock)["review_queue"]
     bundle = bundle if bundle is not None else load_bundle(root, clock)
     prior = events(root)
+    latest = latest_reviews([e for e in prior if e.get("type") == "review_completion"])
     added = []
     for task in queue:
         if task["status"] not in {"due", "awaiting_evaluation"}:
             continue
+        # 已有终态 reviewed 或手工分析 findings 的任务不再由 daily_review_v1 重复刷写事件。
+        previous = latest.get(task["id"])
+        if previous and (previous.get("status", "reviewed") == "reviewed" or _has_manual_analysis(previous)):
+            continue
         result = assess(root, task, bundle, clock)
-        # Meaningful evidence only: no daily event for an unchanged gap and no
-        # completed review rerun. First evidence and first mature result freeze.
-        semantic = {k: v for k, v in result.items() if k not in {"source_refs", "facts", "checks"}}
-        semantic["checks"] = [{k: v for k, v in c.items() if k not in {"input_path", "source_url"}} for c in result["checks"]]
-        semantic["macro_context"] = {**result["macro_context"], "series": {
-            name: {k: v for k, v in value.items() if k != "retrieved_at"}
-            for name, value in result["macro_context"].get("series", {}).items()}}
+        # 幂等签名仅纳入稳定语义字段，剔除每日漂移的 research_evidence / l2_attribution_notes / 路径。
+        semantic = {
+            "decision_id": result.get("decision_id"),
+            "review_kind": result.get("review_kind"),
+            "spec_source": result.get("spec_source"),
+            "status": result.get("status"),
+            "verdict": result.get("verdict"),
+            "checks": [{k: v for k, v in c.items() if k not in {"input_path", "source_url"}} for c in result["checks"]],
+            "policy_checks": result.get("policy_checks"),
+            "learning": result.get("learning"),
+            "macro_context": {**result["macro_context"], "series": {
+                name: {k: v for k, v in value.items() if k != "retrieved_at"}
+                for name, value in result["macro_context"].get("series", {}).items()}},
+        }
         signature = digest(semantic)
         if any(e.get("review_id") == task["id"] and e.get("assessment_sha256") == signature for e in prior):
             continue
         event = {"id": "auto-review-" + digest([task["id"], signature])[:32],
                  "type": "review_completion", "review_id": task["id"], "producer": "daily_review_v1",
                  "assessment_sha256": signature, **result}
-        added.append(append_event(root, event, clock))
+        saved = append_event(root, event, clock)
+        prior.append(saved)
+        added.append(saved)
     if added:
         context(root, clock)
     return {"discovered": sum(t["status"] != "pending" for t in queue), "written": len(added),

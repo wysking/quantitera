@@ -16,11 +16,27 @@ from research_engine.workspace import apply_operation, now, read_json, write_jso
 OPERATIONS = {"save_decision", "record_review", "classify_decision", "record_evidence", "research_refresh", "status"}
 FIELDS = {"reference", "asset", "note", "assets", "subjects", "topics", "aliases", "horizon", "status", "confidence", "question",
           "facts", "user_hypotheses", "model_inference", "conclusion", "invalidation", "review_at", "supersedes", "related_ids",
-          "source_refs", "review_id", "target_id", "record_kind", "review_spec", "review_result", "evidence", "factor_candidates"}
+          "source_refs", "review_id", "target_id", "record_kind", "review_spec", "review_result", "verdict", "evidence", "factor_candidates"}
+HORIZON_ALIASES = {
+    "medium_term": "cycle",
+    "mid_term": "cycle",
+    "short_and_medium_term": "cycle",
+    "medium": "cycle",
+    "long_term": "structural",
+    "multi_horizon": "structural",
+    "long": "structural",
+    "daily": "intraday",
+    "today": "intraday",
+    "short": "short_term",
+    "weekly": "short_term",
+    "event": "event_window",
+}
 __all__ = [
     "OPERATIONS",
     "FIELDS",
+    "HORIZON_ALIASES",
     "RequestFileError",
+    "normalize_request_inputs",
     "validate_request",
     "process_one",
     "process_pending",
@@ -36,7 +52,36 @@ class RequestFileError(ValueError):
         self.digest = digest
 
 
-def validate_request(payload: object) -> dict:
+def normalize_request_inputs(op: str, raw_inputs: dict) -> tuple[dict, list[str]]:
+    """Apply finite, auditable alias cleaning for common read-echo fields before allowlist check."""
+    inputs = dict(raw_inputs)
+    warnings: list[str] = []
+    if "summary" in inputs:
+        summary_val = inputs.pop("summary")
+        if not isinstance(summary_val, str):
+            raise ValueError("summary须为字符串")
+        cleaned = summary_val.strip()
+        if cleaned:
+            if not str(inputs.get("conclusion", "")).strip():
+                inputs["conclusion"] = cleaned
+            else:
+                existing_note = str(inputs.get("note", "")).strip()
+                inputs["note"] = f"{existing_note}\n{cleaned}" if existing_note else cleaned
+        warnings.append("已将只读字段summary自动映射清洗")
+    if "decision_date" in inputs:
+        inputs.pop("decision_date")
+        warnings.append("已忽略只读回显字段decision_date（由服务端时钟自动定日）")
+    if "horizon" in inputs and isinstance(inputs["horizon"], str):
+        raw_h = inputs["horizon"].strip()
+        lowered = raw_h.lower()
+        if lowered in HORIZON_ALIASES:
+            mapped = HORIZON_ALIASES[lowered]
+            inputs["horizon"] = mapped
+            warnings.append(f"已将horizon别名 '{raw_h}' 归一化为 '{mapped}'")
+    return inputs, warnings
+
+
+def validate_request(payload: object, *, warnings: list[str] | None = None) -> dict:
     """Validate top-level request schema, operation, input field allowlist, and types."""
     if not isinstance(payload, dict) or set(payload) != {"version", "operation", "inputs"}:
         raise ValueError("请求必须包含且仅包含version、operation、inputs")
@@ -44,17 +89,20 @@ def validate_request(payload: object) -> dict:
         raise ValueError("不支持的请求版本")
     op = payload["operation"]
     if not isinstance(op, str) or op not in OPERATIONS:
-        raise ValueError("不支持的操作")
-    inputs = payload["inputs"]
-    if not isinstance(inputs, dict) or set(inputs) - FIELDS:
-        raise ValueError("inputs字段无效")
+        raise ValueError(f"不支持的操作：{op!r}；合法操作：{sorted(OPERATIONS)}")
+    raw_inputs = payload["inputs"]
+    if not isinstance(raw_inputs, dict):
+        raise ValueError("inputs须为JSON对象")
+    inputs, clean_warnings = normalize_request_inputs(op, raw_inputs)
+    if warnings is not None:
+        warnings.extend(clean_warnings)
+    unknown = sorted(set(inputs) - FIELDS)
+    if unknown:
+        raise ValueError(f"inputs包含无效字段：{unknown}；合法字段：{sorted(FIELDS)}")
     for name, value in inputs.items():
-        if name in {"confirmed", "refresh", "enabled"}:
-            if type(value) is not bool:
-                raise ValueError(f"{name}须为JSON布尔值")
-        elif not isinstance(value, str):
+        if not isinstance(value, str):
             raise ValueError(f"{name}须为字符串")
-    for field, operation in (("review_spec", "save_decision"), ("review_result", "record_review"), ("evidence", "record_evidence")):
+    for field, operation in (("review_spec", "save_decision"), ("review_result", "record_review"), ("verdict", "record_review"), ("evidence", "record_evidence")):
         if field in inputs and op != operation:
             raise ValueError(f"{field} only supports {operation}")
     if "factor_candidates" in inputs and op not in {"save_decision", "record_review"}:
@@ -94,8 +142,11 @@ def process_one(root: Path, path: Path, clock: datetime) -> dict:
             if len(raw) > 80000:
                 raise ValueError("请求超过80KB限制")
             payload = json.loads(raw)
-            inputs = validate_request(payload)
+            clean_warnings: list[str] = []
+            inputs = validate_request(payload, warnings=clean_warnings)
             receipt["operation"] = inputs["operation"]
+            if clean_warnings:
+                receipt["warnings"] = clean_warnings
             for relative in ("data", "inputs", "config"):
                 if (root / relative).exists():
                     shutil.copytree(root / relative, stage / relative)

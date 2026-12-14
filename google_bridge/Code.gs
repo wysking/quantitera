@@ -124,7 +124,7 @@ var ROOT_FIELDS = {
   invalidation: true, review_at: true, supersedes: true, related_ids: true,
   source_refs: true, review_id: true, target_id: true, record_kind: true,
   refresh: true, scenario: true, policy: true, factor_candidates: true,
-  candidate: true, factor_series: true, evidence: true, enabled: true
+  candidate: true, factor_series: true, evidence: true, enabled: true, verdict: true
 };
 
 var ROOT_BOOL_FIELDS = {
@@ -149,7 +149,7 @@ var WORKSPACE_FIELDS = {
   conclusion: true, invalidation: true, review_at: true, supersedes: true,
   related_ids: true, source_refs: true, review_id: true, target_id: true,
   record_kind: true, review_spec: true, review_result: true, evidence: true,
-  factor_candidates: true
+  factor_candidates: true, verdict: true
 };
 
 var REVIEW_SPEC_KEYS = {
@@ -166,6 +166,41 @@ var MARKET_CHECK_KEYS = [
 var REVIEW_RESULT_KEYS = {
   supported: true, refuted: true, errors: true, evidence_gaps: true,
   mechanisms: true, next_hypotheses: true, competing_explanations: true
+};
+
+var VALID_HORIZONS = {
+  intraday: true, short_term: true, event_window: true,
+  cycle: true, structural: true, unspecified: true
+};
+
+var VALID_STATUSES = {
+  active: true, archived: true, expired: true,
+  superseded: true, reviewed: true, awaiting_evaluation: true
+};
+
+var RECORD_KINDS = {
+  constraint: true, baseline_plan: true, execution_plan: true,
+  research: true, workflow: true, account_context: true, unclassified: true
+};
+
+var VALID_VERDICTS = {
+  supported: true, refuted: true, mixed: true,
+  disciplined_hold: true, policy_confirmed: true, inconclusive: true
+};
+
+var HORIZON_ALIASES = {
+  medium_term: 'cycle',
+  mid_term: 'cycle',
+  short_and_medium_term: 'cycle',
+  medium: 'cycle',
+  long_term: 'structural',
+  multi_horizon: 'structural',
+  long: 'structural',
+  daily: 'intraday',
+  today: 'intraday',
+  short: 'short_term',
+  weekly: 'short_term',
+  event: 'event_window'
 };
 
 // ============================================================================
@@ -270,11 +305,14 @@ function extractJsonCandidates(rawText) {
   if (!text) return [];
 
   var fenced = [];
-  var fenceRe = /```(?:json)?\s*\n([\s\S]*?)```/gi;
+  var fenceRe = /```(?:json)?[ \t]*\n?([\s\S]*?)```/gi;
   var m;
   while ((m = fenceRe.exec(text)) !== null) {
     var inner = m[1].trim();
-    if (inner) fenced.push(inner);
+    // 跳过正文中夹带的非 JSON Markdown 表格/说明围栏块，避免误判整条消息。
+    if (inner && (inner.charAt(0) === '{' || inner.charAt(0) === '[')) {
+      fenced.push(inner);
+    }
   }
   if (fenced.length > 0) {
     return fenced;
@@ -331,19 +369,105 @@ function extractJsonCandidates(rawText) {
   return blocks;
 }
 
+function stripTrailingCommasOutsideStrings_(raw) {
+  var out = '';
+  var inStr = false;
+  var escaped = false;
+  for (var i = 0; i < raw.length; i++) {
+    var ch = raw.charAt(i);
+    if (inStr) {
+      out += ch;
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inStr = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inStr = true;
+      out += ch;
+      continue;
+    }
+    if (ch === ',') {
+      var k = i + 1;
+      while (k < raw.length && /\s/.test(raw.charAt(k))) k++;
+      if (k < raw.length && (raw.charAt(k) === '}' || raw.charAt(k) === ']')) {
+        continue;
+      }
+    }
+    out += ch;
+  }
+  return out;
+}
+
 /**
- * Strictly parses a JSON candidate. Never blindly replaces Chinese curly quotes
- * inside valid JSON strings; only reports a clear error if curly quotes broke syntax.
+ * Parses a JSON candidate with safe structural-only tolerance (trailing commas
+ * and curly quotes at structural delimiters) before failing with clear diagnostics.
  */
 function parseJsonStrict(candidate) {
   try {
     return JSON.parse(candidate);
   } catch (err) {
+    var repaired = stripTrailingCommasOutsideStrings_(candidate);
+    if (repaired !== candidate) {
+      try {
+        return JSON.parse(repaired);
+      } catch (ignore1) {}
+    }
     if (/[“”‘’]/.test(candidate)) {
+      var quoteFixed = stripTrailingCommasOutsideStrings_(
+        candidate.replace(/[“”]/g, '"').replace(/([\{\[,]\s*)‘([^’]*)’(\s*:)/g, '$1"$2"$3')
+      );
+      try {
+        return JSON.parse(quoteFixed);
+      } catch (ignore2) {}
       throw new Error('JSON 解析失败（检测到弯引号 “”/‘’，可能被富文本替换，请使用标准英文双引号 "）：' + err.message);
     }
     throw new Error('JSON 解析失败：' + err.message);
   }
+}
+
+function normalizeBridgeInputs_(op, rawInputs) {
+  var inputs = {};
+  var keys = Object.keys(rawInputs);
+  for (var i = 0; i < keys.length; i++) {
+    inputs[keys[i]] = rawInputs[keys[i]];
+  }
+  var warnings = [];
+  if (Object.prototype.hasOwnProperty.call(inputs, 'summary')) {
+    var summaryVal = inputs.summary;
+    delete inputs.summary;
+    if (typeof summaryVal !== 'string') {
+      throw new Error('summary 须为字符串');
+    }
+    var cleaned = summaryVal.trim();
+    if (cleaned) {
+      if (!inputs.conclusion || !String(inputs.conclusion).trim()) {
+        inputs.conclusion = cleaned;
+      } else {
+        var existingNote = inputs.note ? String(inputs.note).trim() : '';
+        inputs.note = existingNote ? (existingNote + '\n' + cleaned) : cleaned;
+      }
+    }
+    warnings.push('已将只读字段summary自动映射清洗');
+  }
+  if (Object.prototype.hasOwnProperty.call(inputs, 'decision_date')) {
+    delete inputs.decision_date;
+    warnings.push('已忽略只读回显字段decision_date（由服务端时钟自动定日）');
+  }
+  if (Object.prototype.hasOwnProperty.call(inputs, 'horizon') && typeof inputs.horizon === 'string') {
+    var rawH = inputs.horizon.trim();
+    var lowered = rawH.toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(HORIZON_ALIASES, lowered)) {
+      var mapped = HORIZON_ALIASES[lowered];
+      inputs.horizon = mapped;
+      warnings.push("已将horizon别名 '" + rawH + "' 归一化为 '" + mapped + "'");
+    }
+  }
+  return { inputs: inputs, warnings: warnings };
 }
 
 function isPlainObject(v) {
@@ -481,11 +605,18 @@ function validateBridgeRequest(req) {
     throw new Error(target + ' 不支持的操作：' + String(op));
   }
 
+  var normalizedRes = normalizeBridgeInputs_(op, inputs);
+  inputs = normalizedRes.inputs;
+  var warnings = normalizedRes.warnings;
+  payload = { version: payload.version, operation: op, inputs: inputs };
+
   var inputKeys = Object.keys(inputs);
+  var invalidKeys = [];
   for (var i = 0; i < inputKeys.length; i++) {
     var name = inputKeys[i];
     if (!fieldMap[name]) {
-      throw new Error(target + ' 的 inputs 包含无效字段：' + name);
+      invalidKeys.push(name);
+      continue;
     }
     var val = inputs[name];
     if (!isWorkspace && ROOT_BOOL_FIELDS[name]) {
@@ -494,6 +625,30 @@ function validateBridgeRequest(req) {
       }
     } else if (typeof val !== 'string') {
       throw new Error(name + ' 须为字符串');
+    }
+  }
+  if (invalidKeys.length > 0) {
+    throw new Error(target + ' 的 inputs 包含无效字段：' + invalidKeys.sort().join(', ') +
+      '；合法字段：' + Object.keys(fieldMap).sort().join(', '));
+  }
+
+  if (op === 'save_decision') {
+    if (inputs.horizon && !VALID_HORIZONS[inputs.horizon]) {
+      throw new Error('讨论horizon无效（收到：' + inputs.horizon + '；合法值：' + Object.keys(VALID_HORIZONS).sort().join(', ') + '）');
+    }
+    if (inputs.status && !VALID_STATUSES[inputs.status]) {
+      throw new Error('讨论status无效（收到：' + inputs.status + '；合法值：' + Object.keys(VALID_STATUSES).sort().join(', ') + '）');
+    }
+    if (inputs.record_kind && !RECORD_KINDS[inputs.record_kind]) {
+      throw new Error('讨论record_kind无效（收到：' + inputs.record_kind + '；合法值：' + Object.keys(RECORD_KINDS).sort().join(', ') + '）');
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(inputs, 'verdict')) {
+    if (op !== 'record_review') {
+      throw new Error('verdict 仅支持 record_review');
+    }
+    if (inputs.verdict && !VALID_VERDICTS[inputs.verdict]) {
+      throw new Error('复盘verdict无效（收到：' + inputs.verdict + '；合法值：' + Object.keys(VALID_VERDICTS).sort().join(', ') + '）');
     }
   }
 
@@ -557,7 +712,8 @@ function validateBridgeRequest(req) {
     outboxPath: outboxPath,
     payload: payload,
     canonicalJson: canonicalJson,
-    sha256: sha256Hex(canonicalJson)
+    sha256: sha256Hex(canonicalJson),
+    warnings: warnings
   };
 }
 
@@ -1014,34 +1170,61 @@ function syncUplinkGmailDrafts_(settings, logs, uploadedList, deps) {
 }
 
 function syncUplinkGmailThreads_(settings, logs, uploadedList, deps) {
-  var query = 'subject:"' + BRIDGE_CONFIG.GMAIL_SUBJECT_PREFIX + '" -label:' +
-    BRIDGE_CONFIG.GMAIL_LABEL_SYNCED + ' -label:' + BRIDGE_CONFIG.GMAIL_LABEL_REJECTED + ' -in:drafts -in:trash';
+  var props = (deps && deps.props) || PropertiesService.getScriptProperties();
+  var processedRaw = props.getProperty('PROCESSED_GMAIL_MSG_IDS') || '[]';
+  var processedIds = [];
+  try { processedIds = JSON.parse(processedRaw); } catch (ignore) { processedIds = []; }
+  var processedSet = {};
+  for (var p = 0; p < processedIds.length; p++) processedSet[processedIds[p]] = true;
+
+  // 不再按整个线程的 quant-synced/quant-rejected 标签过滤，避免同主题新回复被永久吞掉。
+  var query = 'subject:"' + BRIDGE_CONFIG.GMAIL_SUBJECT_PREFIX + '" -in:drafts -in:trash newer_than:14d';
   var threads = GmailApp.search(query, 0, 20);
   if (threads.length === 0) return;
 
   var syncedLabel = getOrCreateGmailLabel_(BRIDGE_CONFIG.GMAIL_LABEL_SYNCED);
   var rejectedLabel = getOrCreateGmailLabel_(BRIDGE_CONFIG.GMAIL_LABEL_REJECTED);
+  var changed = false;
 
   for (var i = 0; i < threads.length; i++) {
     var thread = threads[i];
     var msgs = thread.getMessages();
-    var latestMsg = msgs[msgs.length - 1];
-    var subject = String(latestMsg.getSubject() || '').trim();
-    var body = latestMsg.getPlainBody() || '';
-    try {
-      var res = processSourceRequests_(settings, body, subject, 'Gmail邮件:' + subject, deps);
-      for (var r = 0; r < res.length; r++) {
-        uploadedList.push(res[r]);
-        logs.push('上行成功 [Gmail邮件] ' + res[r].repoPath + ' (' + res[r].operation + ', ' + res[r].uploadStatus + ')');
+    for (var m = 0; m < msgs.length; m++) {
+      var msg = msgs[m];
+      var msgId = msg.getId();
+      if (processedSet[msgId]) continue;
+      var subject = String(msg.getSubject() || '').trim();
+      if (subject.toLowerCase().indexOf(BRIDGE_CONFIG.GMAIL_SUBJECT_PREFIX.toLowerCase()) !== 0) {
+        processedSet[msgId] = true;
+        processedIds.push(msgId);
+        changed = true;
+        continue;
       }
-      thread.addLabel(syncedLabel);
-      thread.markRead();
-    } catch (err) {
-      var errText = String(err.message || err);
-      logs.push('上行拒绝 [Gmail邮件] ' + subject + ' -> ' + errText);
-      thread.addLabel(rejectedLabel);
-      notifyErrorIfConfigured_(settings, 'Gmail 邮件校验失败', '主题：' + subject + '\n原因：' + errText);
+      var body = msg.getPlainBody() || '';
+      try {
+        var res = processSourceRequests_(settings, body, subject, 'Gmail邮件:' + subject, deps);
+        for (var r = 0; r < res.length; r++) {
+          uploadedList.push(res[r]);
+          logs.push('上行成功 [Gmail邮件] ' + res[r].repoPath + ' (' + res[r].operation + ', ' + res[r].uploadStatus + ')');
+        }
+        thread.addLabel(syncedLabel);
+        msg.markRead();
+      } catch (err) {
+        var errText = String(err.message || err);
+        logs.push('上行拒绝 [Gmail邮件] ' + subject + ' (msg=' + msgId + ') -> ' + errText);
+        thread.addLabel(rejectedLabel);
+        notifyErrorIfConfigured_(settings, 'Gmail 邮件校验失败', '主题：' + subject + '\n原因：' + errText);
+      }
+      processedSet[msgId] = true;
+      processedIds.push(msgId);
+      changed = true;
     }
+  }
+  if (changed) {
+    if (processedIds.length > 500) {
+      processedIds = processedIds.slice(processedIds.length - 500);
+    }
+    props.setProperty('PROCESSED_GMAIL_MSG_IDS', JSON.stringify(processedIds));
   }
 }
 
@@ -1150,11 +1333,66 @@ function syncUplinkDriveQueueDoc_(settings, props, layout, logs, uploadedList, d
   }
 }
 
+function loadPendingOutboxQueue_(props) {
+  var raw = props.getProperty('PENDING_OUTBOX_QUEUE') || '[]';
+  try {
+    var parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (ignore) {
+    return [];
+  }
+}
+
+function savePendingOutboxQueue_(props, queue) {
+  var trimmed = queue.length > 50 ? queue.slice(queue.length - 50) : queue;
+  props.setProperty('PENDING_OUTBOX_QUEUE', JSON.stringify(trimmed));
+}
+
+function checkPendingOutboxReceipts_(settings, props, logs, deps) {
+  var queue = loadPendingOutboxQueue_(props);
+  if (queue.length === 0) return false;
+  var nowMs = Date.now();
+  var maxAgeMs = 24 * 60 * 60 * 1000;
+  var remaining = [];
+  var anyReceived = false;
+  for (var i = 0; i < queue.length; i++) {
+    var item = queue[i];
+    if (!item || !item.request_id || !item.outboxPath) continue;
+    var ageMs = nowMs - (item.submittedAt || nowMs);
+    var receipt = fetchOutboxReceipt_(settings, item.outboxPath, deps);
+    if (receipt) {
+      anyReceived = true;
+      var summary = '补查回执确认 ' + item.outboxPath + ' -> status=' + receipt.status;
+      if (receipt.error) summary += ' | error=' + receipt.error;
+      if (receipt.warnings && receipt.warnings.length > 0) summary += ' | warnings=' + receipt.warnings.join('; ');
+      if (receipt.result && receipt.result.event_id) summary += ' | event_id=' + receipt.result.event_id;
+      logs.push(summary);
+      if (receipt.status === 'rejected') {
+        notifyErrorIfConfigured_(settings, 'GitHub 回执拒绝 ' + item.request_id, JSON.stringify(receipt, null, 2));
+      }
+    } else if (ageMs < maxAgeMs) {
+      remaining.push({
+        request_id: item.request_id,
+        outboxPath: item.outboxPath,
+        repoPath: item.repoPath,
+        submittedAt: item.submittedAt,
+        attempts: (item.attempts || 0) + 1
+      });
+    } else {
+      logs.push('补查回执超时过期 ' + item.outboxPath + '（已超过 24 小时未见回执，请人工核查 Actions）');
+      notifyErrorIfConfigured_(settings, 'GitHub 回执 24 小时超时 ' + item.request_id, '路径：' + item.outboxPath);
+    }
+  }
+  savePendingOutboxQueue_(props, remaining);
+  return anyReceived;
+}
+
 function pollNewOutboxReceipts_(settings, uploadedList, logs, deps) {
   var fresh = uploadedList.filter(function (x) { return x.uploadStatus === 'uploaded'; });
   if (fresh.length === 0) return false;
 
   var sleepFn = (deps && deps.sleep) || Utilities.sleep;
+  var props = (deps && deps.props) || (typeof PropertiesService !== 'undefined' ? PropertiesService.getScriptProperties() : null);
   var deadline = Date.now() + BRIDGE_CONFIG.OUTBOX_POLL_MAX_MS;
   var resolved = {};
   var anyReceived = false;
@@ -1171,6 +1409,7 @@ function pollNewOutboxReceipts_(settings, uploadedList, logs, deps) {
         anyReceived = true;
         var summary = '回执确认 ' + item.outboxPath + ' -> status=' + receipt.status;
         if (receipt.error) summary += ' | error=' + receipt.error;
+        if (receipt.warnings && receipt.warnings.length > 0) summary += ' | warnings=' + receipt.warnings.join('; ');
         if (receipt.result && receipt.result.event_id) summary += ' | event_id=' + receipt.result.event_id;
         logs.push(summary);
         if (receipt.status === 'rejected') {
@@ -1183,10 +1422,27 @@ function pollNewOutboxReceipts_(settings, uploadedList, logs, deps) {
     if (remaining === 0) break;
   }
 
+  var pendingToPersist = [];
   for (var j = 0; j < fresh.length; j++) {
     if (!resolved[fresh[j].request_id]) {
-      logs.push('回执等待中 ' + fresh[j].outboxPath + '（GitHub Actions 处理中，下轮自动刷新到 Quant-2）');
+      logs.push('回执等待中 ' + fresh[j].outboxPath + '（已加入持久化补查队列，后续周期自动回查并告警）');
+      pendingToPersist.push({
+        request_id: fresh[j].request_id,
+        outboxPath: fresh[j].outboxPath,
+        repoPath: fresh[j].repoPath,
+        submittedAt: Date.now(),
+        attempts: 0
+      });
     }
+  }
+  if (props && pendingToPersist.length > 0) {
+    var existing = loadPendingOutboxQueue_(props);
+    var seen = {};
+    for (var e = 0; e < existing.length; e++) seen[existing[e].request_id] = true;
+    for (var p = 0; p < pendingToPersist.length; p++) {
+      if (!seen[pendingToPersist[p].request_id]) existing.push(pendingToPersist[p]);
+    }
+    savePendingOutboxQueue_(props, existing);
   }
   return anyReceived;
 }
@@ -1212,6 +1468,9 @@ function runBridgeCycle() {
     var logs = [];
     var uploadedList = [];
 
+    // 0. 补查前序周期超时未拿回的 GitHub Actions 回执
+    var receivedPending = checkPendingOutboxReceipts_(settings, props, logs);
+
     // 1. Uplink: Gmail Drafts -> Gmail Threads -> Drive Inbox Folder -> Drive Queue Doc
     syncUplinkGmailDrafts_(settings, logs, uploadedList);
     syncUplinkGmailThreads_(settings, logs, uploadedList);
@@ -1219,7 +1478,7 @@ function runBridgeCycle() {
     syncUplinkDriveQueueDoc_(settings, props, layout, logs, uploadedList);
 
     // 2. If new requests were uploaded, wait briefly for GitHub Actions outbox receipt
-    var receivedOutbox = pollNewOutboxReceipts_(settings, uploadedList, logs);
+    var receivedOutbox = pollNewOutboxReceipts_(settings, uploadedList, logs) || receivedPending;
 
     // 3. Downlink: GitHub Mirror Issues (#37/#38/#39) -> 3 Fixed Google Docs
     var down = syncDownlinkMirrors_(settings, props, layout, receivedOutbox);
@@ -1333,6 +1592,8 @@ if (typeof module !== 'undefined' && module.exports) {
     resolveMirrorIssueNumber_: resolveMirrorIssueNumber_,
     syncDownlinkMirrors_: syncDownlinkMirrors_,
     processSourceRequests_: processSourceRequests_,
-    pollNewOutboxReceipts_: pollNewOutboxReceipts_
+    pollNewOutboxReceipts_: pollNewOutboxReceipts_,
+    checkPendingOutboxReceipts_: checkPendingOutboxReceipts_,
+    normalizeBridgeInputs_: normalizeBridgeInputs_
   };
 }
