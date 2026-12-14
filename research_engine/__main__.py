@@ -85,10 +85,12 @@ def main(argv: list[str] | None = None) -> int:
         Process exit status code (``0`` on success).
     """
     parser = argparse.ArgumentParser(prog="quantitera")
-    parser.add_argument("command", choices=("init", "refresh", "process", "status", "discuss", "workspace", "model", "portfolio", "performance"))
+    parser.add_argument("command", choices=("init", "refresh", "process", "status", "discuss", "workspace", "model", "portfolio", "performance", "mirror"))
     parser.add_argument("--workspace", type=Path, required=True)
     parser.add_argument("--asset")
     parser.add_argument("--as-of", help="Timezone-aware clock, for reproducible research/tests")
+    parser.add_argument("--dry-run", action="store_true", help="Mirror only: print character counts without writing files")
+    parser.add_argument("--export-dir", type=Path, default=None, help="Mirror only: write assembled markdown bundles to directory")
     args = parser.parse_args(argv)
     root = args.workspace.resolve()
     clock = datetime.fromisoformat(args.as_of) if args.as_of else now()
@@ -110,6 +112,18 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "performance":
             from research_engine.performance import export
             result = export(root, clock)
+        elif args.command == "mirror":
+            from research_engine.mirror import build_mirrors, export_mirror_docs
+            mirrors = build_mirrors(root, clock)
+            if args.export_dir is not None:
+                result = {"exported": export_mirror_docs(mirrors, args.export_dir), "execution_allowed": False}
+            elif args.dry_run:
+                result = {
+                    k: {"title": v["title"], "body_chars": len(v["body"]), "comment_chars": [len(c) for c in v["comments"]]}
+                    for k, v in mirrors.items()
+                }
+            else:
+                result = mirrors
         elif args.command == "discuss":
             if not args.asset:
                 parser.error("discuss requires --asset")

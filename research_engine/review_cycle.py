@@ -331,11 +331,50 @@ def latest_reviews(reviews: list[dict]) -> dict[str, dict]:
     return latest
 
 
+def _summarize_window_90d(items: list[dict], *, window_days: int = 90) -> dict:
+    """按已去重的 review 列表统计近 90 天 L1 复盘结论分布与错题教训。"""
+    from datetime import timedelta
+    verdicts = ("supported", "refuted", "mixed", "disciplined_hold", "policy_confirmed", "inconclusive")
+    counts = {v: 0 for v in verdicts}
+    completed = [
+        item for item in items
+        if item.get("status", "reviewed") == "reviewed" and item.get("review_kind") != "forward_observation"
+    ]
+    if not completed:
+        return {"window_days": window_days, "total_unique_reviews": 0, "verdict_counts": counts, "error_lessons": []}
+    latest_ts = max(datetime.fromisoformat(item["recorded_at"]) for item in completed)
+    cutoff = latest_ts - timedelta(days=window_days)
+    in_window = [item for item in completed if datetime.fromisoformat(item["recorded_at"]) >= cutoff]
+    lessons = []
+    for item in in_window:
+        v = item.get("verdict")
+        if v in counts:
+            counts[v] += 1
+        if v in {"refuted", "mixed"}:
+            parts = list(item.get("errors") or []) + list(item.get("refuted") or [])
+            lesson_text = (parts[0] if parts else str(item.get("conclusion") or "")).strip()[:220]
+            if lesson_text:
+                lessons.append({
+                    "review_id": item["review_id"],
+                    "decision_id": item["decision_id"],
+                    "verdict": v,
+                    "recorded_at": item.get("recorded_at"),
+                    "lesson": lesson_text,
+                })
+    return {
+        "window_days": window_days,
+        "total_unique_reviews": len(in_window),
+        "verdict_counts": counts,
+        "error_lessons": lessons[:8],
+    }
+
+
 def feedback_for(asset: str, reviews: list[dict], decisions: list[dict]) -> dict:
     """Collect up to 5 recent completed, awaiting, and forward-observation feedback items.
 
     Splits asset-specific items from ``all``-only global items when ``asset != 'all'``
     so cross-asset records never crowd out an asset's own recent feedback window.
+    Also attaches deduplicated 90-day L1 ``window_90d_summary`` and ``error_lessons``.
     """
     by_id = {d["id"]: d for d in decisions}
     latest = latest_reviews(reviews)
@@ -375,6 +414,8 @@ def feedback_for(asset: str, reviews: list[dict], decisions: list[dict]) -> dict
     result["counts"] = {k: len(result[k]) for k in (
         "recent_completed", "awaiting_evaluation", "forward_observations", "global_completed", "global_awaiting"
     )}
+    result["window_90d_summary"] = _summarize_window_90d(result["recent_completed"], window_days=90)
+    result["global_window_90d_summary"] = _summarize_window_90d(result["global_completed"], window_days=90)
     for key in ("recent_completed", "awaiting_evaluation", "forward_observations", "global_completed", "global_awaiting"):
         result[key] = result[key][:5]
     result["usage"] = "研究前读取本反馈及相关原判断；逐项说明支持、反驳、缺口、仍适用机制和新假设。经验不自动修改模型权重、投资政策或交易权限。"
