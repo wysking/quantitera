@@ -212,17 +212,30 @@ def build_knowledge_views(root: Path, all_events: Iterable[dict], generated_at: 
     } for item in decisions]
 
     by_asset = defaultdict(list)
+    forward_counts = defaultdict(int)
     for item in reversed(index):
         if item["status"] in {"active", "unresolved"}:
+            if item.get("source_kind") == "v6_forward_observation":
+                # 机器前向观察与人类研判分轨：仅保留统计计数，不挤占 active_decisions[:20]。
+                for asset in item["active_assets"]:
+                    forward_counts[asset] += 1
+                continue
             for asset in item["active_assets"]:
                 by_asset[asset].append(item)
     current_state = {
         asset: {"active_decisions": items[:20], "count": len(items),
+                "forward_observation_count": forward_counts.get(asset, 0),
                 "truncated": len(items) > 20, "overflow_path": "exports/retrieval_index.json",
                 "groups": {kind: [item["id"] for item in items if item["record_kind"] == kind]
                            for kind in sorted({item["record_kind"] for item in items})}}
         for asset, items in sorted(by_asset.items())
     }
+    for asset, fcount in sorted(forward_counts.items()):
+        if asset not in current_state:
+            current_state[asset] = {
+                "active_decisions": [], "count": 0, "forward_observation_count": fcount,
+                "truncated": False, "overflow_path": "exports/retrieval_index.json", "groups": {},
+            }
     clock = datetime.fromisoformat(generated_at)
     review_queue = [{
         "id": item["id"], "decision_id": item["id"],

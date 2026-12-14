@@ -1033,15 +1033,25 @@ function resolveMirrorIssueNumber_(settings, spec, props, deps) {
     }
   }
 
-  var listRes = githubRequest_(settings, 'GET', '/repos/' + settings.repo + '/issues?state=open&per_page=100', null, false, deps);
-  var issues = listRes.data || [];
-  for (var i = 0; i < issues.length; i++) {
-    var iss = issues[i];
-    if (iss.pull_request) continue;
-    if (String(iss.body || '').indexOf(spec.marker) !== -1 || iss.title === spec.issueTitle) {
-      props.setProperty(spec.issuePropKey, String(iss.number));
-      return iss;
+  for (var page = 1; page <= 10; page++) {
+    var listRes = githubRequest_(
+      settings,
+      'GET',
+      '/repos/' + settings.repo + '/issues?state=open&per_page=100&page=' + page,
+      null,
+      false,
+      deps
+    );
+    var issues = listRes.data || [];
+    for (var i = 0; i < issues.length; i++) {
+      var iss = issues[i];
+      if (iss.pull_request) continue;
+      if (String(iss.body || '').indexOf(spec.marker) !== -1 || iss.title === spec.issueTitle) {
+        props.setProperty(spec.issuePropKey, String(iss.number));
+        return iss;
+      }
     }
+    if (issues.length < 100) break;
   }
   throw new Error('未在仓库 ' + settings.repo + ' 中找到镜像 Issue：' + spec.issueTitle);
 }

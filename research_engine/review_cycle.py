@@ -334,19 +334,27 @@ def latest_reviews(reviews: list[dict]) -> dict[str, dict]:
 def feedback_for(asset: str, reviews: list[dict], decisions: list[dict]) -> dict:
     """Collect up to 5 recent completed, awaiting, and forward-observation feedback items.
 
-    Matches asset-specific and ``all`` global records in reverse chronological
-    instant order so prior refutations, errors, and next hypotheses inject into
-    ``current_state.json`` and model ``research_context``.
+    Splits asset-specific items from ``all``-only global items when ``asset != 'all'``
+    so cross-asset records never crowd out an asset's own recent feedback window.
     """
     by_id = {d["id"]: d for d in decisions}
     latest = latest_reviews(reviews)
-    result = {"recent_completed": [], "awaiting_evaluation": [], "forward_observations": [], "detail_path": "exports/reviews.json"}
+    result = {
+        "recent_completed": [],
+        "awaiting_evaluation": [],
+        "forward_observations": [],
+        "global_completed": [],
+        "global_awaiting": [],
+        "detail_path": "exports/reviews.json",
+    }
     for event in sorted(latest.values(), key=lambda e: (
             e.get("status") == "awaiting_evaluation" and _has_manual_analysis(e),
             datetime.fromisoformat(e["recorded_at"]), e["id"]), reverse=True):
         decision = by_id.get(event.get("decision_id") or event["review_id"], {})
         assets = event.get("assets") or decision.get("assets", [])
-        if asset not in assets and "all" not in assets:
+        in_asset = asset in assets
+        in_global = "all" in assets
+        if not in_asset and not in_global:
             continue
         learning = event.get("learning") or {field: [] for field in LEARNING_FIELDS}
         item = {"review_id": event["review_id"], "event_id": event["id"],
@@ -355,11 +363,19 @@ def feedback_for(asset: str, reviews: list[dict], decisions: list[dict]) -> dict
                 "review_kind": event.get("review_kind", "legacy_manual"), "verdict": event.get("verdict", "see_conclusion"),
                 "facts": event.get("facts", ""), "conclusion": event.get("conclusion", ""), **learning,
                 "source_refs": event.get("source_refs", []), "detail_path": event.get("origin", {}).get("path") or f"data/events/{event['id']}.json"}
+        if asset != "all" and not in_asset and in_global:
+            if item["review_kind"] == "forward_observation":
+                continue
+            gkey = "global_awaiting" if item["status"] == "awaiting_evaluation" else "global_completed"
+            result[gkey].append(item)
+            continue
         key = ("awaiting_evaluation" if item["status"] == "awaiting_evaluation" else
                "forward_observations" if item["review_kind"] == "forward_observation" else "recent_completed")
         result[key].append(item)
-    result["counts"] = {k: len(result[k]) for k in ("recent_completed", "awaiting_evaluation", "forward_observations")}
-    for key in ("recent_completed", "awaiting_evaluation", "forward_observations"):
+    result["counts"] = {k: len(result[k]) for k in (
+        "recent_completed", "awaiting_evaluation", "forward_observations", "global_completed", "global_awaiting"
+    )}
+    for key in ("recent_completed", "awaiting_evaluation", "forward_observations", "global_completed", "global_awaiting"):
         result[key] = result[key][:5]
     result["usage"] = "研究前读取本反馈及相关原判断；逐项说明支持、反驳、缺口、仍适用机制和新假设。经验不自动修改模型权重、投资政策或交易权限。"
     return result
