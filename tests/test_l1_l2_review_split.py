@@ -196,9 +196,18 @@ def test_processor_normalizes_read_echo_fields_and_reports_invalid_keys(tmp_path
     assert stored["conclusion"] == "cleaned into conclusion"
     assert stored["horizon"] == "cycle"
 
+    wide_warnings = []
+    wide_res = validate_request({
+        "version": 1,
+        "operation": "save_decision",
+        "inputs": {"reference": "d2", "totally_unknown_key": "x"},
+    }, warnings=wide_warnings)
+    assert "totally_unknown_key" not in wide_res
+    assert any("totally_unknown_key" in w for w in wide_warnings)
+
     with pytest.raises(ValueError, match="totally_unknown_key"):
         validate_request({
             "version": 1,
-            "operation": "save_decision",
-            "inputs": {"reference": "d2", "totally_unknown_key": "x"},
+            "operation": "classify_decision",
+            "inputs": {"reference": "c1", "totally_unknown_key": "x"},
         })

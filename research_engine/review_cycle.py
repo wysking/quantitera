@@ -158,7 +158,7 @@ def _spec(root, task, original):
         return parse_spec(explicit), "original_review_spec"
     policy = original and original.get("record_kind") in {"constraint", "baseline_plan", "execution_plan"}
     return {"kind": "policy" if policy else "research", "checks": [],
-            "evidence_gaps": ["原记录未登记机器可判定条件，须通过ChatGPT核对原结论及失效条件。"]}, "unstructured_original"
+            "evidence_gaps": ["原记录未登记机器可判定条件，须人工核对原结论及失效条件。"]}, "unstructured_original"
 
 
 def assess(root: Path, task: dict, bundle: dict, clock: datetime) -> dict:

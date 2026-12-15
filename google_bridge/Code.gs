@@ -86,52 +86,25 @@ var ALLOWED_TARGETS = {
 var REQUEST_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{2,63}$/;
 
 var ROOT_OPERATIONS = {
-  record_gold_shadow_evidence: true,
-  set_gold_shadow_enabled: true,
-  record_asset_shadow_evidence: true,
-  set_asset_shadow_enabled: true,
-  register_v6_forward_plan: true,
-  set_v6_forward_enabled: true,
-  history_backfill: true,
-  register_factor_candidate: true,
-  record_factor_series: true,
-  factor_validation: true,
-  record_allocation_policy: true,
-  portfolio_analysis: true,
-  equity_analysis: true,
-  research_refresh: true,
-  research_validation: true,
-  record_evidence: true,
-  gold_analysis: true,
-  redlow_analysis: true,
-  market_quote: true,
-  record_trade: true,
-  report_trade: true,
-  void_trade: true,
   save_decision: true,
-  record_snapshot: true,
   record_review: true,
   classify_decision: true,
+  record_evidence: true,
+  research_refresh: true,
   status: true
 };
 
 var ROOT_FIELDS = {
-  reference: true, asset: true, fund_name: true, side: true, amount_cny: true,
-  occurred_at: true, confirmed: true, note: true, trade_date: true,
-  assets: true, subjects: true, topics: true, aliases: true, horizon: true,
-  status: true, confidence: true, question: true, facts: true,
-  user_hypotheses: true, model_inference: true, conclusion: true,
-  invalidation: true, review_at: true, supersedes: true, related_ids: true,
-  source_refs: true, review_id: true, target_id: true, record_kind: true,
-  refresh: true, scenario: true, policy: true, factor_candidates: true,
-  candidate: true, factor_series: true, evidence: true, enabled: true, verdict: true
+  reference: true, asset: true, note: true, assets: true, subjects: true,
+  topics: true, aliases: true, horizon: true, status: true, confidence: true,
+  question: true, facts: true, user_hypotheses: true, model_inference: true,
+  conclusion: true, invalidation: true, review_at: true, supersedes: true,
+  related_ids: true, source_refs: true, review_id: true, target_id: true,
+  record_kind: true, review_spec: true, review_result: true, evidence: true,
+  factor_candidates: true, verdict: true, l2_attribution_notes: true
 };
 
-var ROOT_BOOL_FIELDS = {
-  confirmed: true,
-  refresh: true,
-  enabled: true
-};
+var ROOT_BOOL_FIELDS = {};
 
 var WORKSPACE_OPERATIONS = {
   save_decision: true,
@@ -149,7 +122,19 @@ var WORKSPACE_FIELDS = {
   conclusion: true, invalidation: true, review_at: true, supersedes: true,
   related_ids: true, source_refs: true, review_id: true, target_id: true,
   record_kind: true, review_spec: true, review_result: true, evidence: true,
-  factor_candidates: true, verdict: true
+  factor_candidates: true, verdict: true, l2_attribution_notes: true
+};
+
+var WIDE_INTAKE_OPERATIONS = {
+  save_decision: true,
+  record_review: true
+};
+
+var JSON_STR_FIELDS = {
+  assets: true, subjects: true, topics: true, aliases: true,
+  supersedes: true, related_ids: true, source_refs: true,
+  review_spec: true, review_result: true, factor_candidates: true,
+  l2_attribution_notes: true
 };
 
 var REVIEW_SPEC_KEYS = {
@@ -173,9 +158,13 @@ var VALID_HORIZONS = {
   cycle: true, structural: true, unspecified: true
 };
 
-var VALID_STATUSES = {
-  active: true, archived: true, expired: true,
-  superseded: true, reviewed: true, awaiting_evaluation: true
+var DECISION_STATUSES = {
+  active: true, unresolved: true, superseded: true,
+  expired: true, archived: true
+};
+
+var REVIEW_STATUSES = {
+  reviewed: true, awaiting_evaluation: true
 };
 
 var RECORD_KINDS = {
@@ -430,7 +419,204 @@ function parseJsonStrict(candidate) {
   }
 }
 
-function normalizeBridgeInputs_(op, rawInputs) {
+function addWarningOnce_(warnings, msg) {
+  if (warnings.indexOf(msg) === -1) warnings.push(msg);
+}
+
+function unwrapGmailRedirectText_(text, warnings) {
+  return String(text).replace(/https?:\/\/(?:www\.)?google\.com\/url\?[^\s"'\])>]+/g, function (rawUrl) {
+    var qIndex = rawUrl.indexOf('?');
+    if (qIndex === -1) return rawUrl;
+    var query = rawUrl.slice(qIndex + 1).split('#')[0];
+    var parts = query.split('&');
+    for (var i = 0; i < parts.length; i++) {
+      var kv = parts[i].split('=');
+      if (kv.length >= 2 && (kv[0] === 'q' || kv[0] === 'url')) {
+        var decoded = kv.slice(1).join('=');
+        try { decoded = decodeURIComponent(decoded.replace(/\+/g, ' ')); } catch (e) {}
+        if (/^https?:\/\//.test(decoded)) {
+          if (warnings) addWarningOnce_(warnings, '已自动剥离 Gmail 重定向链接外壳');
+          return decoded;
+        }
+      }
+    }
+    return rawUrl;
+  });
+}
+
+function cleanNestedStrings_(val, warnings) {
+  if (typeof val === 'string') return unwrapGmailRedirectText_(val, warnings);
+  if (Array.isArray(val)) {
+    return val.map(function (item) { return cleanNestedStrings_(item, warnings); });
+  }
+  if (isPlainObject(val)) {
+    var out = {};
+    var ks = Object.keys(val);
+    for (var i = 0; i < ks.length; i++) {
+      out[ks[i]] = cleanNestedStrings_(val[ks[i]], warnings);
+    }
+    return out;
+  }
+  return val;
+}
+
+function normalizeSourceRefs_(raw, warnings) {
+  if (Array.isArray(raw)) {
+    var arrItems = [];
+    for (var i = 0; i < raw.length; i++) {
+      var s = unwrapGmailRedirectText_(String(raw[i]), warnings).trim();
+      if (s) arrItems.push(s);
+    }
+    warnings.push('已将 source_refs 原生数组序列化为 JSON 字符串');
+    return JSON.stringify(arrItems);
+  }
+  var text = String(raw || '').trim();
+  if (!text) return '[]';
+  if (text.charAt(0) === '[') {
+    try {
+      var parsed = JSON.parse(text);
+      if (Array.isArray(parsed)) {
+        var clean = [];
+        for (var j = 0; j < parsed.length; j++) {
+          var pItem = unwrapGmailRedirectText_(String(parsed[j]), warnings).trim();
+          if (pItem) clean.push(pItem);
+        }
+        return JSON.stringify(clean);
+      }
+    } catch (ignore) {}
+  }
+  var unwrapped = unwrapGmailRedirectText_(text, warnings);
+  var mdMatch = /^\[[^\]]*\]\((https?:\/\/[^)\s]+)\)$/.exec(unwrapped);
+  var items = [];
+  if (mdMatch) {
+    items = [mdMatch[1]];
+  } else if (unwrapped.indexOf(',') !== -1 && unwrapped.indexOf('://') === -1) {
+    items = unwrapped.split(',').map(function (x) { return x.trim(); }).filter(Boolean);
+  } else {
+    items = unwrapped.split(/[\n;]+|,(?=\s*https?:\/\/)/).map(function (x) { return x.trim(); }).filter(Boolean);
+  }
+  warnings.push('已将 source_refs 规范化为 JSON 字符串数组');
+  return JSON.stringify(items);
+}
+
+function normalizeReviewSpec_(inputs, warnings) {
+  var raw = inputs.review_spec;
+  if (raw === null || raw === undefined || (typeof raw === 'string' && !raw.trim())) {
+    delete inputs.review_spec;
+    return;
+  }
+  var spec;
+  if (isPlainObject(raw)) {
+    spec = cleanNestedStrings_(raw, warnings);
+    warnings.push('已将 review_spec 原生对象序列化为 JSON 字符串');
+  } else if (typeof raw === 'string') {
+    try {
+      var parsed = JSON.parse(raw);
+      if (!isPlainObject(parsed)) return;
+      spec = cleanNestedStrings_(parsed, warnings);
+    } catch (ignore) {
+      return;
+    }
+  } else {
+    return;
+  }
+  var listFields = ['errors', 'evidence_gaps', 'mechanisms', 'next_hypotheses', 'competing_explanations'];
+  for (var lf = 0; lf < listFields.length; lf++) {
+    var fName = listFields[lf];
+    if (Array.isArray(spec[fName])) {
+      spec[fName] = spec[fName].map(function (x) { return String(x).trim(); }).filter(Boolean);
+    }
+  }
+  if (Array.isArray(spec.milestones)) {
+    var normMs = [];
+    var converted = false;
+    for (var m = 0; m < spec.milestones.length; m++) {
+      var item = spec.milestones[m];
+      if (typeof item === 'string') {
+        var msMatch = /^(\d{4}-\d{2}-\d{2})[\s:：\-—]+(.+)$/.exec(item.trim());
+        if (msMatch) {
+          normMs.push({ date: msMatch[1], condition: msMatch[2].trim() });
+          converted = true;
+          continue;
+        }
+      }
+      normMs.push(item);
+    }
+    spec.milestones = normMs;
+    if (converted) warnings.push('已将 review_spec.milestones 字符串简写转为 {date, condition} 对象');
+  }
+  if (spec.kind === 'market' && (!Array.isArray(spec.checks) || spec.checks.length === 0)) {
+    spec.kind = 'research';
+    if (spec.checks === null || spec.checks === undefined) delete spec.checks;
+    warnings.push('review_spec.kind=market 缺少 checks，已自动降级为 research');
+  }
+  if (!inputs.review_at || !String(inputs.review_at).trim()) {
+    var inferred = null;
+    if (Array.isArray(spec.checks) && spec.checks.length > 0) {
+      var ends = [];
+      for (var c = 0; c < spec.checks.length; c++) {
+        var chk = spec.checks[c];
+        if (isPlainObject(chk) && /^\d{4}-\d{2}-\d{2}$/.test(String(chk.end || ''))) {
+          ends.push(String(chk.end));
+        }
+      }
+      if (ends.length > 0) {
+        ends.sort();
+        inferred = ends[ends.length - 1];
+      }
+    }
+    if (!inferred && Array.isArray(spec.milestones) && spec.milestones.length > 0) {
+      var md = [];
+      for (var d = 0; d < spec.milestones.length; d++) {
+        var ms = spec.milestones[d];
+        if (isPlainObject(ms) && /^\d{4}-\d{2}-\d{2}$/.test(String(ms.date || ''))) {
+          md.push(String(ms.date));
+        }
+      }
+      if (md.length > 0) {
+        md.sort();
+        inferred = md[0];
+      }
+    }
+    if (inferred) {
+      inputs.review_at = inferred;
+      warnings.push("缺少 review_at，已按 review_spec 自动补齐为 '" + inferred + "'");
+    }
+  }
+  inputs.review_spec = JSON.stringify(spec);
+}
+
+function normalizeReviewResult_(inputs, warnings) {
+  var raw = inputs.review_result;
+  if (raw === null || raw === undefined || (typeof raw === 'string' && !raw.trim())) {
+    delete inputs.review_result;
+    return;
+  }
+  var res;
+  if (isPlainObject(raw)) {
+    res = cleanNestedStrings_(raw, warnings);
+    warnings.push('已将 review_result 原生对象序列化为 JSON 字符串');
+  } else if (typeof raw === 'string') {
+    try {
+      var parsed = JSON.parse(raw);
+      if (!isPlainObject(parsed)) return;
+      res = cleanNestedStrings_(parsed, warnings);
+    } catch (ignore) {
+      return;
+    }
+  } else {
+    return;
+  }
+  var rks = Object.keys(res);
+  for (var i = 0; i < rks.length; i++) {
+    if (Array.isArray(res[rks[i]])) {
+      res[rks[i]] = res[rks[i]].map(function (x) { return String(x).trim(); }).filter(Boolean);
+    }
+  }
+  inputs.review_result = JSON.stringify(res);
+}
+
+function normalizeBridgeInputs_(op, rawInputs, fieldMap, isWide) {
   var inputs = {};
   var keys = Object.keys(rawInputs);
   for (var i = 0; i < keys.length; i++) {
@@ -441,7 +627,11 @@ function normalizeBridgeInputs_(op, rawInputs) {
     var summaryVal = inputs.summary;
     delete inputs.summary;
     if (typeof summaryVal !== 'string') {
-      throw new Error('summary 须为字符串');
+      if (isWide) {
+        summaryVal = (summaryVal === null || summaryVal === undefined) ? '' : String(summaryVal);
+      } else {
+        throw new Error('summary 须为字符串');
+      }
     }
     var cleaned = summaryVal.trim();
     if (cleaned) {
@@ -458,6 +648,103 @@ function normalizeBridgeInputs_(op, rawInputs) {
     delete inputs.decision_date;
     warnings.push('已忽略只读回显字段decision_date（由服务端时钟自动定日）');
   }
+  if (isWide && Object.prototype.hasOwnProperty.call(inputs, 'as_of')) {
+    delete inputs.as_of;
+    warnings.push('已忽略只读回显字段as_of（由服务端时钟自动定日）');
+  }
+  if (isWide && Object.prototype.hasOwnProperty.call(inputs, 'review_due_date')) {
+    var dueVal = inputs.review_due_date;
+    delete inputs.review_due_date;
+    if ((!inputs.review_at || !String(inputs.review_at).trim()) && dueVal !== null && dueVal !== undefined) {
+      inputs.review_at = String(dueVal).trim();
+      warnings.push('已将 review_due_date 别名映射为 review_at');
+    } else {
+      warnings.push('已忽略冗余别名字段 review_due_date');
+    }
+  }
+
+  if (isWide) {
+    var curKeys = Object.keys(inputs);
+    var dropped = [];
+    for (var k = 0; k < curKeys.length; k++) {
+      var ck = curKeys[k];
+      if (!fieldMap[ck]) {
+        dropped.push(ck);
+        delete inputs[ck];
+      } else if (inputs[ck] === null || inputs[ck] === undefined) {
+        delete inputs[ck];
+      }
+    }
+    if (dropped.length > 0) {
+      warnings.push('已忽略未知多余字段：[' + dropped.sort().join(', ') + ']');
+    }
+    if (Object.prototype.hasOwnProperty.call(inputs, 'source_refs')) {
+      inputs.source_refs = normalizeSourceRefs_(inputs.source_refs, warnings);
+    }
+    if (op === 'save_decision') {
+      if (Object.prototype.hasOwnProperty.call(inputs, 'review_spec')) {
+        normalizeReviewSpec_(inputs, warnings);
+      }
+      if (typeof inputs.asset === 'string' && inputs.asset.indexOf(',') !== -1) {
+        var splitAssets = inputs.asset.split(',').map(function (x) { return x.trim(); }).filter(Boolean);
+        if (splitAssets.length > 0) {
+          var merged = [];
+          var ex = inputs.assets;
+          if (Array.isArray(ex)) {
+            merged = ex.map(function (x) { return String(x).trim(); }).filter(Boolean);
+          } else if (typeof ex === 'string' && ex.trim()) {
+            try {
+              var pEx = JSON.parse(ex);
+              merged = Array.isArray(pEx) ? pEx.map(function (x) { return String(x).trim(); }).filter(Boolean) : [ex.trim()];
+            } catch (ignoreEx) {
+              merged = ex.split(',').map(function (x) { return x.trim(); }).filter(Boolean);
+            }
+          }
+          for (var a = 0; a < splitAssets.length; a++) {
+            if (merged.indexOf(splitAssets[a]) === -1) merged.push(splitAssets[a]);
+          }
+          inputs.assets = JSON.stringify(merged);
+          inputs.asset = 'all';
+          warnings.push("已将逗号拼接的多资产 asset 拆分移入 assets 并将 asset 设为 'all'");
+        }
+      }
+    }
+    if (op === 'record_review' && Object.prototype.hasOwnProperty.call(inputs, 'review_result')) {
+      normalizeReviewResult_(inputs, warnings);
+    }
+    var afterKeys = Object.keys(inputs);
+    for (var ak = 0; ak < afterKeys.length; ak++) {
+      var name = afterKeys[ak];
+      var val = inputs[name];
+      if ((Array.isArray(val) || isPlainObject(val)) && JSON_STR_FIELDS[name]) {
+        inputs[name] = JSON.stringify(cleanNestedStrings_(val, warnings));
+        warnings.push('已将 ' + name + ' 原生 JSON 数组/对象序列化为字符串');
+      } else if (typeof val !== 'string') {
+        inputs[name] = String(val);
+        warnings.push('已将 ' + name + ' 非字符串值转换为字符串');
+      }
+    }
+    var textFields = ['note', 'conclusion', 'facts', 'question', 'invalidation'];
+    for (var tf = 0; tf < textFields.length; tf++) {
+      var tk = textFields[tf];
+      if (typeof inputs[tk] === 'string' && inputs[tk].indexOf('google.com/url?') !== -1) {
+        inputs[tk] = unwrapGmailRedirectText_(inputs[tk], warnings);
+      }
+    }
+    if (typeof inputs.review_at === 'string') {
+      var rat = inputs.review_at.trim();
+      var slashM = /^(\d{4})\/(\d{2})\/(\d{2})$/.exec(rat);
+      var dtM = /^(\d{4})[-/](\d{2})[-/](\d{2})[T ](\d{2}:\d{2}(?::\d{2})?)$/.exec(rat);
+      if (slashM) {
+        inputs.review_at = slashM[1] + '-' + slashM[2] + '-' + slashM[3];
+        warnings.push("已将 review_at 斜杠日期 '" + rat + "' 规范为 '" + inputs.review_at + "'");
+      } else if (dtM) {
+        inputs.review_at = dtM[1] + '-' + dtM[2] + '-' + dtM[3] + 'T' + dtM[4] + '+08:00';
+        warnings.push("已为无时区 review_at '" + rat + "' 自动补齐 +08:00");
+      }
+    }
+  }
+
   if (Object.prototype.hasOwnProperty.call(inputs, 'horizon') && typeof inputs.horizon === 'string') {
     var rawH = inputs.horizon.trim();
     var lowered = rawH.toLowerCase();
@@ -605,7 +892,8 @@ function validateBridgeRequest(req) {
     throw new Error(target + ' 不支持的操作：' + String(op));
   }
 
-  var normalizedRes = normalizeBridgeInputs_(op, inputs);
+  var isWide = Boolean(WIDE_INTAKE_OPERATIONS[op]);
+  var normalizedRes = normalizeBridgeInputs_(op, inputs, fieldMap, isWide);
   inputs = normalizedRes.inputs;
   var warnings = normalizedRes.warnings;
   payload = { version: payload.version, operation: op, inputs: inputs };
@@ -636,12 +924,15 @@ function validateBridgeRequest(req) {
     if (inputs.horizon && !VALID_HORIZONS[inputs.horizon]) {
       throw new Error('讨论horizon无效（收到：' + inputs.horizon + '；合法值：' + Object.keys(VALID_HORIZONS).sort().join(', ') + '）');
     }
-    if (inputs.status && !VALID_STATUSES[inputs.status]) {
-      throw new Error('讨论status无效（收到：' + inputs.status + '；合法值：' + Object.keys(VALID_STATUSES).sort().join(', ') + '）');
+    if (inputs.status && !DECISION_STATUSES[inputs.status]) {
+      throw new Error('讨论status无效（收到：' + inputs.status + '；合法值：' + Object.keys(DECISION_STATUSES).sort().join(', ') + '）');
     }
     if (inputs.record_kind && !RECORD_KINDS[inputs.record_kind]) {
       throw new Error('讨论record_kind无效（收到：' + inputs.record_kind + '；合法值：' + Object.keys(RECORD_KINDS).sort().join(', ') + '）');
     }
+  }
+  if (op === 'record_review' && inputs.status && !REVIEW_STATUSES[inputs.status]) {
+    throw new Error('复盘status无效（收到：' + inputs.status + '；合法值：' + Object.keys(REVIEW_STATUSES).sort().join(', ') + '）');
   }
   if (Object.prototype.hasOwnProperty.call(inputs, 'verdict')) {
     if (op !== 'record_review') {
@@ -652,49 +943,22 @@ function validateBridgeRequest(req) {
     }
   }
 
-  if (isWorkspace) {
-    if (Object.prototype.hasOwnProperty.call(inputs, 'review_spec') && op !== 'save_decision') {
-      throw new Error('review_spec 仅支持 save_decision');
-    }
-    if (Object.prototype.hasOwnProperty.call(inputs, 'review_result') && op !== 'record_review') {
-      throw new Error('review_result 仅支持 record_review');
-    }
-    if (Object.prototype.hasOwnProperty.call(inputs, 'evidence') && op !== 'record_evidence') {
-      throw new Error('evidence 仅支持 record_evidence');
-    }
-    if (Object.prototype.hasOwnProperty.call(inputs, 'factor_candidates') && op !== 'save_decision' && op !== 'record_review') {
-      throw new Error('factor_candidates 仅支持 save_decision 或 record_review');
-    }
-    validateWorkspaceSubSchemas(op, inputs);
-  } else {
-    if (Object.prototype.hasOwnProperty.call(inputs, 'scenario') && op !== 'portfolio_analysis') {
-      throw new Error('scenario 仅支持 portfolio_analysis');
-    }
-    if (Object.prototype.hasOwnProperty.call(inputs, 'policy') && op !== 'record_allocation_policy') {
-      throw new Error('policy 仅支持 record_allocation_policy');
-    }
-    if (Object.prototype.hasOwnProperty.call(inputs, 'refresh') &&
-        op !== 'portfolio_analysis' && op !== 'equity_analysis' && op !== 'research_refresh') {
-      throw new Error('refresh 仅支持研究刷新操作');
-    }
-    if (Object.prototype.hasOwnProperty.call(inputs, 'candidate') && op !== 'register_factor_candidate') {
-      throw new Error('candidate 仅支持 register_factor_candidate');
-    }
-    if (Object.prototype.hasOwnProperty.call(inputs, 'factor_candidates') && op !== 'save_decision') {
-      throw new Error('factor_candidates 仅支持 save_decision');
-    }
-    if (Object.prototype.hasOwnProperty.call(inputs, 'factor_series') && op !== 'record_factor_series') {
-      throw new Error('factor_series 仅支持 record_factor_series');
-    }
-    if (Object.prototype.hasOwnProperty.call(inputs, 'evidence') &&
-        op !== 'record_gold_shadow_evidence' && op !== 'record_asset_shadow_evidence') {
-      throw new Error('evidence 仅支持影子证据记录操作');
-    }
-    if (Object.prototype.hasOwnProperty.call(inputs, 'enabled') &&
-        op !== 'set_gold_shadow_enabled' && op !== 'set_asset_shadow_enabled' && op !== 'set_v6_forward_enabled') {
-      throw new Error('enabled 仅支持影子/前向撤回控制操作');
-    }
+  if (Object.prototype.hasOwnProperty.call(inputs, 'review_spec') && op !== 'save_decision') {
+    throw new Error('review_spec 仅支持 save_decision');
   }
+  if (Object.prototype.hasOwnProperty.call(inputs, 'review_result') && op !== 'record_review') {
+    throw new Error('review_result 仅支持 record_review');
+  }
+  if (Object.prototype.hasOwnProperty.call(inputs, 'l2_attribution_notes') && op !== 'record_review') {
+    throw new Error('l2_attribution_notes 仅支持 record_review');
+  }
+  if (Object.prototype.hasOwnProperty.call(inputs, 'evidence') && op !== 'record_evidence') {
+    throw new Error('evidence 仅支持 record_evidence');
+  }
+  if (Object.prototype.hasOwnProperty.call(inputs, 'factor_candidates') && op !== 'save_decision' && op !== 'record_review') {
+    throw new Error('factor_candidates 仅支持 save_decision 或 record_review');
+  }
+  validateWorkspaceSubSchemas(op, inputs);
 
   var canonicalJson = JSON.stringify(payload, null, 2) + '\n';
   var bytes = utf8ByteLength(canonicalJson);
@@ -1007,12 +1271,23 @@ function appendSyncLog_(logDocId, lines) {
   logDoc.saveAndClose();
 }
 
-function notifyErrorIfConfigured_(settings, subject, body) {
-  if (!settings.notifyEmail) return;
+function notifyErrorIfConfigured_(settings, subject, body, logs) {
+  var recipient = settings.notifyEmail || '';
+  if (!recipient && typeof Session !== 'undefined' && Session.getActiveUser) {
+    try {
+      recipient = String(Session.getActiveUser().getEmail() || '').trim();
+    } catch (ignoreUser) {
+      recipient = '';
+    }
+  }
+  if (!recipient) {
+    if (logs) logs.push('告警邮件未发送：未配置 NOTIFY_EMAIL 且无法读取当前账号邮箱');
+    return;
+  }
   try {
-    MailApp.sendEmail(settings.notifyEmail, '[Quant Bridge 告警] ' + subject, body);
+    MailApp.sendEmail(recipient, '[Quant Bridge 告警] ' + subject, body);
   } catch (e) {
-    // Do not break sync cycle on mail quota issue
+    if (logs) logs.push('告警邮件发送失败（' + recipient + '）：' + String(e.message || e));
   }
 }
 
@@ -1174,7 +1449,7 @@ function syncUplinkGmailDrafts_(settings, logs, uploadedList, deps) {
       logs.push('上行拒绝 [Gmail草稿] ' + subject + ' -> ' + errText);
       var newSubject = BRIDGE_CONFIG.GMAIL_REJECTED_PREFIX + ' ' + subject.replace(/^\[QUANT-INBOX\]\s*/i, '');
       draft.update(msg.getTo() || '', newSubject, '【Bridge 校验失败】\n' + errText + '\n\n--- 原文 ---\n' + body);
-      notifyErrorIfConfigured_(settings, 'Gmail 草稿校验失败', '主题：' + subject + '\n原因：' + errText);
+      notifyErrorIfConfigured_(settings, 'Gmail 草稿校验失败', '主题：' + subject + '\n原因：' + errText, logs);
     }
   }
 }
@@ -1223,7 +1498,7 @@ function syncUplinkGmailThreads_(settings, logs, uploadedList, deps) {
         var errText = String(err.message || err);
         logs.push('上行拒绝 [Gmail邮件] ' + subject + ' (msg=' + msgId + ') -> ' + errText);
         thread.addLabel(rejectedLabel);
-        notifyErrorIfConfigured_(settings, 'Gmail 邮件校验失败', '主题：' + subject + '\n原因：' + errText);
+        notifyErrorIfConfigured_(settings, 'Gmail 邮件校验失败', '主题：' + subject + '\n原因：' + errText, logs);
       }
       processedSet[msgId] = true;
       processedIds.push(msgId);
@@ -1295,7 +1570,7 @@ function syncUplinkDriveInboxFolder_(settings, layout, logs, uploadedList, deps)
         } catch (ignore) {}
       }
       file.moveTo(layout.rejected);
-      notifyErrorIfConfigured_(settings, 'Drive 收件箱文件校验失败', '文件：' + name + '\n原因：' + errText);
+      notifyErrorIfConfigured_(settings, 'Drive 收件箱文件校验失败', '文件：' + name + '\n原因：' + errText, logs);
     }
   }
 }
@@ -1339,7 +1614,7 @@ function syncUplinkDriveQueueDoc_(settings, props, layout, logs, uploadedList, d
     doc.getBody().setText(resetHeaderErr + '\n\n');
     doc.saveAndClose();
     props.setProperty('LAST_QUEUE_MTIME', String(DriveApp.getFileById(layout.queueDocId).getLastUpdated().getTime()));
-    notifyErrorIfConfigured_(settings, 'Drive 队列文档校验失败', '原因：' + errText + '\n原文已移至 Quant-Rejected。');
+    notifyErrorIfConfigured_(settings, 'Drive 队列文档校验失败', '原因：' + errText + '\n原文已移至 Quant-Rejected。', logs);
   }
 }
 
@@ -1378,7 +1653,7 @@ function checkPendingOutboxReceipts_(settings, props, logs, deps) {
       if (receipt.result && receipt.result.event_id) summary += ' | event_id=' + receipt.result.event_id;
       logs.push(summary);
       if (receipt.status === 'rejected') {
-        notifyErrorIfConfigured_(settings, 'GitHub 回执拒绝 ' + item.request_id, JSON.stringify(receipt, null, 2));
+        notifyErrorIfConfigured_(settings, 'GitHub 回执拒绝 ' + item.request_id, JSON.stringify(receipt, null, 2), logs);
       }
     } else if (ageMs < maxAgeMs) {
       remaining.push({
@@ -1390,7 +1665,7 @@ function checkPendingOutboxReceipts_(settings, props, logs, deps) {
       });
     } else {
       logs.push('补查回执超时过期 ' + item.outboxPath + '（已超过 24 小时未见回执，请人工核查 Actions）');
-      notifyErrorIfConfigured_(settings, 'GitHub 回执 24 小时超时 ' + item.request_id, '路径：' + item.outboxPath);
+      notifyErrorIfConfigured_(settings, 'GitHub 回执 24 小时超时 ' + item.request_id, '路径：' + item.outboxPath, logs);
     }
   }
   savePendingOutboxQueue_(props, remaining);
@@ -1423,7 +1698,7 @@ function pollNewOutboxReceipts_(settings, uploadedList, logs, deps) {
         if (receipt.result && receipt.result.event_id) summary += ' | event_id=' + receipt.result.event_id;
         logs.push(summary);
         if (receipt.status === 'rejected') {
-          notifyErrorIfConfigured_(settings, 'GitHub 回执拒绝 ' + item.request_id, JSON.stringify(receipt, null, 2));
+          notifyErrorIfConfigured_(settings, 'GitHub 回执拒绝 ' + item.request_id, JSON.stringify(receipt, null, 2), logs);
         }
       } else {
         remaining++;

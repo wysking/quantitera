@@ -41,7 +41,7 @@ def test_complex_judgement_keeps_evidence_gaps_and_human_review(tmp_path, kind):
     result = advance_reviews(tmp_path, CLOCK)
     assert result["awaiting_evaluation"] == 1 and result["completed"] == 0
     task = context(tmp_path, CLOCK)["review_queue"][0]
-    assert task["status"] == "awaiting_evaluation" and task["needs_chatgpt"]
+    assert task["status"] == "awaiting_evaluation" and task["needs_manual_review"]
     assert advance_reviews(tmp_path, CLOCK + timedelta(days=100))["written"] == 0
     packet = discussion(tmp_path, "demo", CLOCK)
     assert packet["current_research"]["review_feedback"]["awaiting_evaluation"][0]["evidence_gaps"]

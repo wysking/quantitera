@@ -116,6 +116,9 @@ def _compact_review_queue(data: Any, *, pending_limit: int = 15) -> dict[str, An
         (x for x in items if x.get("status") == "pending"),
         key=lambda x: str(x.get("review_at") or "9999-99-99"),
     )
+    is_fwd = lambda x: x.get("source") == "v6_forward_observation" or str(x.get("id") or "").startswith("forward-")
+    human_pending = [x for x in pending if not is_fwd(x)]
+    forward_pending_count = len(pending) - len(human_pending)
     slim = lambda x: {
         "id": x.get("id"),
         "assets": x.get("assets"),
@@ -125,10 +128,17 @@ def _compact_review_queue(data: Any, *, pending_limit: int = 15) -> dict[str, An
     }
     return {
         "generated_at": data.get("generated_at"),
-        "counts": {"total": len(items), "due": len(due), "awaiting_evaluation": len(awaiting), "pending": len(pending)},
+        "counts": {
+            "total": len(items),
+            "due": len(due),
+            "awaiting_evaluation": len(awaiting),
+            "pending": len(pending),
+            "pending_human": len(human_pending),
+            "pending_forward": forward_pending_count,
+        },
         "due": [slim(x) for x in due],
         "awaiting_evaluation": [slim(x) for x in awaiting],
-        "next_pending": [slim(x) for x in pending[:pending_limit]],
+        "next_pending": [slim(x) for x in human_pending[:pending_limit]],
     }
 
 

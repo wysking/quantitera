@@ -10,7 +10,10 @@ from pathlib import Path
 from research_engine import calendar
 from research_engine.identity import data_identity, require_identity
 
-INSTRUMENT_SUSPENSIONS = {}
+INSTRUMENT_SUSPENSIONS = {
+    "512890.SS": {"2021-10-22": "ETF share split suspension"},
+    "513500.SS": {"2022-03-29": "ETF share split suspension"},
+}
 __all__ = [
     "INSTRUMENT_SUSPENSIONS",
     "price_session",

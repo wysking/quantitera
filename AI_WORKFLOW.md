@@ -25,6 +25,18 @@
 - **`record_evidence`**：分开保存 `event` / `expectation` / `mechanism_evidence`，保留来源、观察期、发布时间、捕获时间和单位。
 - 回执核对：`outbox/<request_id>.json` 中 `status == "succeeded"` 才算落盘完成。
 
+### 最小合法 JSON 样例（2 个）
+
+1. **日常研判 / 波段观察（`research`，推荐默认）**：
+```json
+{"version":1,"operation":"save_decision","inputs":{"reference":"decision-20261215-demo-watch-v1","asset":"demo","record_kind":"execution_plan","horizon":"short_term","review_at":"2026-12-18","conclusion":"观察回踩低吸区间与突破确认位，不提前预测方向。","review_spec":"{\"kind\":\"research\",\"milestones\":[{\"date\":\"2026-12-15\",\"condition\":\"盘中观察支撑有效性\"},{\"date\":\"2026-12-18\",\"condition\":\"复核是否执行或取消\"}]}"}}
+```
+2. **到期自动核价（`market`，`checks` 须含全部 11 键；无 `checks` 会自动降级为 `research`）**：
+```json
+{"version":1,"operation":"save_decision","inputs":{"reference":"decision-20261215-qqq-check-v1","asset":"nasdaq","record_kind":"research","horizon":"short_term","review_at":"2026-12-18","conclusion":"检验 QQQ 短期收盘站稳目标位。","review_spec":"{\"kind\":\"market\",\"checks\":[{\"claim\":\"QQQ 12-18 收盘 >= 520\",\"history_key\":\"nasdaq\",\"symbol\":\"QQQ\",\"venue\":\"US\",\"currency\":\"USD\",\"return_kind\":\"provider_adjusted_etf_price\",\"metric\":\"close_level\",\"start\":\"2026-12-14\",\"end\":\"2026-12-18\",\"operator\":\"gte\",\"threshold\":520}]}"}}
+```
+> `checks` 11 键说明：`claim`（描述）、`history_key`（行情键）、`symbol`、`venue`（`US`/`HK`/`CN`）、`currency`、`return_kind`、`metric`（`close_level`/`close_return_pct`）、`start`/`end`（已登记开市交易日 `YYYY-MM-DD`）、`operator`（`gte`/`lte`）、`threshold`（数字）。
+
 ## L1 / L2 复盘拆解
 
 - **L1 客观核验**：有结构化 `checks` 且免费行情/利率数据齐全时，直接判定 `supported` / `refuted` / `mixed`。

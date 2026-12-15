@@ -244,7 +244,8 @@ def build_knowledge_views(root: Path, all_events: Iterable[dict], generated_at: 
         "assets": item["active_assets"], "topics": item["topics"],
         "status": "due" if is_review_due(str(item["review_at"]), clock) else "pending",
         "detail_path": item["detail_path"],
-    } for item in index if item["review_at"] and item["status"] in {"active", "unresolved"}]
+    } for item in index if item["review_at"] and item["status"] in {"active", "unresolved"}
+        and (item["record_kind"] not in {"workflow", "account_context"} or bool(by_id[item["id"]].get("review_spec")))]
     completed = [e for e in reviews if e.get("status", "reviewed") == "reviewed"]
     completed_ids = {e["review_id"] for e in completed}
     from research_engine.review_cycle import latest_reviews as select_latest_reviews
@@ -257,7 +258,7 @@ def build_knowledge_views(root: Path, all_events: Iterable[dict], generated_at: 
             item.update(status="awaiting_evaluation", latest_review_id=review["id"],
                         evidence_gaps=review.get("learning", {}).get("evidence_gaps", []),
                         detail_path=f"data/events/{review['id']}.json",
-                        original_detail_path=item.get("detail_path"), needs_chatgpt=True)
+                        original_detail_path=item.get("detail_path"), needs_manual_review=True)
     review_queue.sort(key=lambda x: (
         0 if x["status"] in {"due", "awaiting_evaluation"} else 1,
         x.get("review_at") or x.get("decision_date") or "9999-12-31",

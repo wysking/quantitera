@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 # Frozen prospective records use this version for 2025/2026 entry/exit times.
 VERSION = "cash-calendar-2025-2026-v1"
 HISTORY_VERSION = "cash-history-calendar-2021-2026-v1"
-YEARS = {2021, 2022, 2023, 2024, 2025, 2026}
+YEARS = {2021, 2022, 2023, 2024, 2025, 2026, 2027}
 ZONES = {"US": "America/New_York", "HK": "Asia/Hong_Kong", "CN": "Asia/Shanghai"}
 SOURCE_REFS = {
     "US": ["https://www.nyse.com/trade/hours-calendars",
@@ -16,7 +16,8 @@ SOURCE_REFS = {
            "https://ir.theice.com/press/news-details/2024/The-New-York-Stock-Exchange-Will-Close-Markets-on-January-9-to-Honor-the-Passing-of-Former-President-Jimmy-Carter-on-National-Day-of-Mourning/default.aspx"],
     "HK": ["https://www.hkex.com.hk/-/media/HKEX-Market/Services/Circulars-and-Notices/Participant-and-Members-Circulars/SEHK/2024/ce_SEHK_CT_063_2024.pdf",
            "https://www.hkex.com.hk/-/media/HKEX-Market/Services/Circulars-and-Notices/Participant-and-Members-Circulars/SEHK/2025/ce_SEHK_CT_075_2025.pdf",
-           "https://www.hkex.com.hk/Services/Trading/Securities/Overview/Trading-Mechanism?sc_lang=en"],
+           "https://www.hkex.com.hk/Services/Trading/Securities/Overview/Trading-Mechanism?sc_lang=en",
+           "https://www.gov.hk/en/about/abouthk/holiday/2027.htm"],
     "CN": ["https://www.sse.com.cn/disclosure/dealinstruc/closed/c/c_20241223_10767110.shtml",
            "https://www.sse.com.cn/disclosure/announcement/general/c/c_20251222_10802507.shtml"],
 }
@@ -30,12 +31,17 @@ HOLIDAYS = {
     "US": _days("2025-01-01 2025-01-09 2025-01-20 2025-02-17 2025-04-18 2025-05-26 "
                 "2025-06-19 2025-07-04 2025-09-01 2025-11-27 2025-12-25 "
                 "2026-01-01 2026-01-19 2026-02-16 2026-04-03 2026-05-25 2026-06-19 "
-                "2026-07-03 2026-09-07 2026-11-26 2026-12-25"),
+                "2026-07-03 2026-09-07 2026-11-26 2026-12-25 "
+                "2027-01-01 2027-01-18 2027-02-15 2027-03-26 2027-05-31 2027-06-18 "
+                "2027-07-05 2027-09-06 2027-11-25 2027-12-24"),
     "HK": _days("2025-01-01 2025-01-29 2025-01-30 2025-01-31 2025-04-04 2025-04-18 "
                 "2025-04-21 2025-05-01 2025-05-05 2025-07-01 2025-10-01 2025-10-07 "
                 "2025-10-29 2025-12-25 2025-12-26 2026-01-01 2026-02-17 2026-02-18 "
                 "2026-02-19 2026-04-03 2026-04-06 2026-04-07 2026-05-01 2026-05-25 "
-                "2026-06-19 2026-07-01 2026-10-01 2026-10-19 2026-12-25"),
+                "2026-06-19 2026-07-01 2026-10-01 2026-10-19 2026-12-25 "
+                "2027-01-01 2027-02-08 2027-02-09 2027-03-26 2027-03-29 2027-04-05 "
+                "2027-05-13 2027-06-09 2027-07-01 2027-09-16 2027-10-01 2027-10-08 "
+                "2027-12-27"),
     "CN": set(),
 }
 for start, end in (
@@ -46,14 +52,19 @@ for start, end in (
     ("2026-04-04", "2026-04-06"), ("2026-05-01", "2026-05-05"),
     ("2026-06-19", "2026-06-21"), ("2026-09-25", "2026-09-27"),
     ("2026-10-01", "2026-10-07"),
+    ("2027-01-01", "2027-01-03"), ("2027-02-05", "2027-02-14"),
+    ("2027-04-03", "2027-04-05"), ("2027-05-01", "2027-05-05"),
+    ("2027-06-09", "2027-06-09"), ("2027-09-15", "2027-09-15"),
+    ("2027-10-01", "2027-10-07"),
 ):
     day = date.fromisoformat(start)
     while day <= date.fromisoformat(end):
         HOLIDAYS["CN"].add(day)
         day += timedelta(days=1)
 HALF_DAYS = {
-    "US": _days("2025-07-03 2025-11-28 2025-12-24 2026-11-27 2026-12-24"),
-    "HK": _days("2025-01-28 2025-12-24 2025-12-31 2026-02-16 2026-12-24 2026-12-31"),
+    "US": _days("2025-07-03 2025-11-28 2025-12-24 2026-11-27 2026-12-24 2027-11-26"),
+    "HK": _days("2025-01-28 2025-12-24 2025-12-31 2026-02-16 2026-12-24 2026-12-31 "
+                "2027-02-05 2027-12-24 2027-12-31"),
     "CN": set(),
 }
 
@@ -78,7 +89,7 @@ def aware(clock):
 
 def check(venue, day):
     if venue not in ZONES or day.year not in YEARS:
-        raise ValueError(f"unsupported_calendar: {venue}/{day.year}; registered 2021—2026 only")
+        raise ValueError(f"unsupported_calendar: {venue}/{day.year}; registered 2021—2027 only")
 
 
 def is_session(venue, day):
